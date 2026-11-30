@@ -21,11 +21,17 @@ const persist = () => kv('readwrite', s => s.put(S, 'state')).catch(() => toast(
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : NaN; };
+const num = v => { const s = String(v ?? '').trim().replace(',', '.'); return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN; };
+// En Colombia el punto separa miles: "15.000" son quince mil, no quince.
+const money = v => num(String(v ?? '').replace(/[$\s.]/g, ''));
 const r3 = n => Math.round(n * 1000) / 1000;
+const suma = (L, f) => L.reduce((s, x) => s + f(x), 0);
 const cop = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
-const qty = n => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 2 }).format(n);
+const qty = n => new Intl.NumberFormat('es-CO', { maximumFractionDigits: 3 }).format(n);
+const txt = n => String(r3(n)).replace('.', ','); // número → valor de un campo
 const fecha = ts => new Date(ts).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
+const dia = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }; // hora local, no UTC
+const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
 const uid = () => crypto.randomUUID();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const byId = id => S.productos.find(p => p.id === id) || S.emp.find(e => e.id === id);
@@ -38,17 +44,49 @@ async function hashPin(pin, salt) {
 }
 
 // ---------- estado ----------
-const CATS = ['Bebidas', 'Carnes', 'Salsas', 'Empaques', 'Verduras', 'Otros'];
-const UNIDADES = ['und', 'kg', 'lt', 'caja', 'paq'];
+const CATS = ['Bebidas', 'Carnes', 'Panes', 'Salsas', 'Complementos', 'Empaques', 'Otros'];
+const UNIDADES = ['und', 'paq', 'bolsa', 'botella', 'tarro', 'caja', 'kg', 'lt'];
 const MOTIVOS = ['Vencido', 'Dañado', 'Error', 'Otro'];
 const TIPO = { ENTRADA: 'Entrada', SALIDA: 'Salida', MERMA: 'Merma', AJUSTE: 'Conteo' };
-const TABS = [['inv', '📦', 'Inventario'], ['ped', '🛒', 'Pedido'], ['eq', '👥', 'Equipo'], ['aj', '⚙️', 'Ajustes']];
-const EMPTY = () => ({ productos: [], movs: [], emp: [], pin: null, fails: 0, lockUntil: 0 });
-let S, view = 'inv', q = '', cat = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
+const MEDIO = { ef: 'Efectivo', cons: 'Consignación', nom: 'Descuento de nómina' };
+const TABS = [['inv', 'Inventario'], ['ped', 'Pedido'], ['caja', 'Caja'], ['eq', 'Equipo'], ['aj', 'Ajustes']];
+const SEMANA = 7 * 864e5;
+
+// Insumos del negocio para no teclearlos uno por uno: [categoría, unidad, nombres]
+const SEED = [
+  ['Bebidas', 'und', ['Coca-Cola 350 ml vidrio', 'Coca-Cola 400 ml', 'Coca-Cola 1,5 L', 'Coca-Cola 3 L',
+    'Postobón 350 ml vidrio', 'Postobón 400 ml', 'Postobón 1,5 L', 'Postobón 3 L',
+    'Bretaña 350 ml vidrio', 'Bretaña 400 ml', 'Bretaña 1,5 L']],
+  ['Panes', 'paq', ['Pan de hamburguesa', 'Pan de perro']],
+  ['Carnes', 'caja', ['Carne de hamburguesa 110 g', 'Carne de hamburguesa 80 g']],
+  ['Carnes', 'paq', ['Salchicha x22', 'Salchicha suiza x8', 'Tocineta']],
+  ['Salsas', 'bolsa', ['Salsa de tomate', 'Salsa mostaza', 'Salsa BBQ', 'Salsa showy', 'Salsa rosada', 'Salsa de maíz']],
+  ['Salsas', 'botella', ['Miel']],
+  ['Salsas', 'tarro', ['Salsa tártara', 'Salsa de piña']],
+  ['Complementos', 'bolsa', ['Maíz dulce', 'Jalapeño']],
+  ['Empaques', 'paq', ['Palillos', 'Servilletas', 'Porta hamburguesa', 'Porta perro', 'Caja de icopor C1', 'Caja de icopor C2', 'Caja de icopor C3']],
+];
+
+const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0 });
+let S, view = 'inv', q = '', cat = '', counting = false, mes = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
 
 const low = p => p.min > 0 && p.stock <= p.min;
 const sug = p => Math.max(0, r3(p.min * 2 - p.stock));
 const st = p => !p.min ? 'g' : p.stock <= p.min ? 'r' : p.stock < p.min * 1.25 ? 'a' : 'v';
+const stTxt = { g: 'Sin mínimo', r: 'Por pedir', a: 'Casi al mínimo', v: 'Bien' };
+const copiaVencida = () => (S.productos.length || S.emp.length || S.caja.length) && Date.now() - (S.lastBackup || S.since) > SEMANA;
+
+// ---------- iconos (trazo, heredan el color) ----------
+const PATHS = {
+  inv: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M4 7.5l8 4.5 8-4.5M12 12v9"/>',
+  ped: '<path d="M3 4h2l2.5 11h10L20 7H6.2"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>',
+  caja: '<rect x="3" y="6" width="18" height="13" rx="3"/><circle cx="12" cy="12.5" r="2.6"/><path d="M6.5 12.5h.01M17.5 12.5h.01"/>',
+  eq: '<circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5M15.5 5.2a3.2 3.2 0 010 5.8M17 14.4c2 .6 3.2 2.2 3.6 4.6"/>',
+  aj: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.2"/><circle cx="9" cy="17" r="2.2"/>',
+  graf: '<path d="M5 20v-7M12 20V4M19 20v-11"/>',
+  cont: '<rect x="5" y="4" width="14" height="17" rx="3"/><path d="M9 4h6M9 11l1.5 1.5L14 9M9 17h6"/>',
+};
+const icon = n => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${PATHS[n]}</svg>`;
 
 // ---------- vistas ----------
 const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -64,7 +102,11 @@ function render() {
     <li>Abre <b>Inventario</b> desde el nuevo icono.</li></ol>
     <p><b>No registres datos antes de instalarla.</b></p></section>`;
   if (!S.pin || locked) return app.innerHTML = pinHTML();
-  app.innerHTML = `<h1>${TABS.find(t => t[0] === view)[2]}</h1>${body()}${tabbar()}`;
+  if (counting) return app.innerHTML = countView();
+  const tool = (act, ic, label) => `<button class="tool" data-act="${act}">${icon(ic)}${label}</button>`;
+  const tools = view === 'inv' ? (S.productos.length ? tool('count', 'cont', 'Contar') : '') + tool('charts', 'graf', 'Gráficas')
+    : view === 'caja' ? tool('charts', 'graf', 'Gráficas') : '';
+  app.innerHTML = `<header><h1>${TABS.find(t => t[0] === view)[1]}</h1><div>${tools}</div></header>${body()}${tabbar()}`;
   if (view === 'aj') storInfo();
 }
 
@@ -75,59 +117,115 @@ function pinHTML() {
   return `<section class="pin"><h1>${t}</h1><p>${sub || '&nbsp;'}</p>
     <div class="dots">${'●'.repeat(pinBuf.length) || '&nbsp;'}</div><div class="pad">
     ${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-act="k" data-v="${n}">${n}</button>`).join('')}
-    <button data-act="kb">⌫</button><button data-act="k" data-v="0">0</button><button class="pri" data-act="ok">OK</button></div></section>`;
+    <button data-act="kb" aria-label="Borrar">⌫</button><button data-act="k" data-v="0">0</button><button class="pri" data-act="ok">OK</button></div></section>`;
 }
 
-const tabbar = () => `<nav class="tabbar">${TABS.map(([v, i, n]) =>
-  `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}"><span>${i}</span>${n}</button>`).join('')}</nav>`;
+const tabbar = () => `<nav class="tabbar glass">${TABS.map(([v, n]) =>
+  `<button class="${view === v ? 'on' : ''}" data-act="tab" data-v="${v}" aria-current="${view === v ? 'page' : 'false'}">${icon(v)}${n}</button>`).join('')}</nav>`;
 
-const body = () => ({ inv: invView, ped: pedView, eq: eqView, aj: ajView })[view]();
+const body = () => ({ inv: invView, ped: pedView, caja: cajaView, eq: eqView, aj: ajView })[view]();
+
+const porCat = (a, b) => a.cat.localeCompare(b.cat, 'es') || a.nombre.localeCompare(b.nombre, 'es', { numeric: true });
+// Productos visibles según búsqueda y filtro, agrupados por categoría.
+function grupos() {
+  const L = S.productos.filter(p => (!cat || (cat === '!' ? low(p) : p.cat === cat)) && norm(p.nombre).includes(norm(q)))
+    .sort(porCat);
+  const g = new Map();
+  L.forEach(p => g.has(p.cat) ? g.get(p.cat).push(p) : g.set(p.cat, [p]));
+  return [...g];
+}
+const porGrupo = (G, fila) => G.map(([c, L]) => `<h3>${esc(c)}</h3>${L.map(fila).join('')}`).join('');
 
 function listHTML() {
-  const L = S.productos.filter(p => (!cat || p.cat === cat) && p.nombre.toLowerCase().includes(q.toLowerCase()))
-    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
-  return L.map(p => `<button class="row" data-act="prod" data-id="${p.id}"><i class="dot ${st(p)}"></i>
-    <span class="nm">${esc(p.nombre)}<small>${esc(p.cat)}</small></span>
-    <span class="qt">${qty(p.stock)} <small>${esc(p.unidad)}</small></span></button>`).join('')
-    || `<div class="empty">${S.productos.length ? 'Sin resultados' : 'Aún no hay productos.<br>Toca “＋ Producto”.'}</div>`;
+  return porGrupo(grupos(), p => `<button class="row" data-act="prod" data-id="${p.id}"><i class="dot ${st(p)}" title="${stTxt[st(p)]}"></i>
+    <span class="nm">${esc(p.nombre)}${low(p) ? '<small class="neg">Por pedir</small>' : ''}</span>
+    <span class="qt">${qty(p.stock)} <small>${esc(p.unidad)}</small></span></button>`)
+    || (S.productos.length ? '<div class="empty">Sin resultados</div>'
+      : '<div class="empty">Aún no hay productos.<br>Carga la lista del negocio o toca “＋ Producto”.<br><br><button class="pri" data-act="seed">Cargar insumos del negocio</button></div>');
 }
+
+const chip = (v, n) => `<button class="chip ${cat === v ? 'on' : ''}" data-act="cat" data-v="${esc(v)}" aria-pressed="${cat === v}">${esc(n)}</button>`;
+const filtros = () => `<input id="q" type="search" placeholder="Buscar producto" aria-label="Buscar producto" value="${esc(q)}" autocomplete="off">
+  <div class="chips">${chip('', 'Todos')}${chip('!', 'Por pedir')}${[...new Set(S.productos.map(p => p.cat))].sort().map(c => chip(c, c)).join('')}</div>`;
+
+const desdeMes = () => { const d = new Date(); d.setDate(1); d.setHours(0, 0, 0, 0); return d.getTime(); };
+const mermas = () => S.movs.filter(m => m.t === 'MERMA' && m.ts >= desdeMes());
 
 function invView() {
-  const mes = new Date(); mes.setDate(1); mes.setHours(0, 0, 0, 0);
-  const valor = S.productos.reduce((s, p) => s + p.stock * p.costo, 0);
-  const merma = S.movs.filter(m => m.t === 'MERMA' && m.ts >= mes).reduce((s, m) => s - m.c * m.costo, 0);
-  const cats = [...new Set(S.productos.map(p => p.cat))].sort();
-  const chip = (v, n) => `<button class="chip ${cat === v ? 'on' : ''}" data-act="cat" data-v="${esc(v)}">${esc(n)}</button>`;
-  return `<div class="sum"><div><small>Valor</small><b>${cop(valor)}</b></div>
+  const valor = suma(S.productos, p => p.stock * p.costo);
+  const merma = -suma(mermas(), m => m.c * m.costo);
+  const aviso = copiaVencida() ? `<div class="warn"><span>Hace más de 7 días no guardas una copia.</span><button data-act="exp">Guardar copia</button></div>` : '';
+  const pend = Object.keys(S.draft).length;
+  return `${aviso}${pend ? `<div class="warn"><span>Tienes un conteo sin guardar (${pend}).</span><button data-act="count">Seguir</button></div>` : ''}
+    <div class="sum"><div><small>Valor</small><b>${cop(valor)}</b></div>
     <div><small>Por pedir</small><b>${S.productos.filter(low).length}</b></div>
     <div><small>Merma del mes</small><b>${cop(merma)}</b></div></div>
-    <input id="q" type="search" placeholder="Buscar producto" value="${esc(q)}" autocomplete="off">
-    <div class="chips">${chip('', 'Todos')}${cats.map(c => chip(c, c)).join('')}</div>
-    <div id="list">${listHTML()}</div><button class="fab" data-act="newp">＋ Producto</button>`;
+    ${filtros()}<div id="list">${listHTML()}</div><button class="fab glass" data-act="newp">＋ Producto</button>`;
 }
 
+// ---------- conteo rápido ----------
+const countList = () => porGrupo(grupos(), p => `<div class="cnt"><span class="nm">${esc(p.nombre)}<small>hay ${qty(p.stock)} ${esc(p.unidad)}</small></span>
+  <button data-act="step" data-d="-1" data-id="${p.id}" aria-label="Restar 1 a ${esc(p.nombre)}">−</button>
+  <input data-cnt="${p.id}" inputmode="decimal" autocomplete="off" placeholder="${qty(p.stock)}" value="${esc(S.draft[p.id])}" aria-label="Cantidad de ${esc(p.nombre)}">
+  <button data-act="step" data-d="1" data-id="${p.id}" aria-label="Sumar 1 a ${esc(p.nombre)}">＋</button></div>`) || '<div class="empty">Sin resultados</div>';
+
+function countView() {
+  return `<header><h1>Contar</h1><div><button class="tool" data-act="clear">Borrar conteo</button></div></header>
+    <p class="meta">Escribe solo lo que cuentes. Lo que dejes vacío no cambia.</p>${filtros()}<div id="list">${countList()}</div>
+    <div class="bar glass"><button data-act="exitcount">Salir</button><button class="pri" data-act="savecount">Guardar (<span id="nc">${Object.keys(S.draft).length}</span>)</button></div>`;
+}
+
+function setDraft(id, v) {
+  if (v.trim() === '') delete S.draft[id]; else S.draft[id] = v;
+  $('#nc').textContent = Object.keys(S.draft).length;
+  persist();
+}
+
+// ---------- pedido, caja, equipo, ajustes ----------
 function pedView() {
   const L = S.productos.filter(low);
-  if (!L.length) return '<div class="empty">✅ Nada por pedir</div>';
+  if (!L.length) return '<div class="empty">✅ Nada por pedir<br><small>Aquí aparece lo que llegue a su mínimo.</small></div>';
   const g = {}; L.forEach(p => (g[p.cat] ??= []).push(p));
-  const total = L.reduce((s, p) => s + sug(p) * p.costo, 0);
+  const total = suma(L, p => sug(p) * p.costo);
   return Object.keys(g).sort().map(c => `<h3>${esc(c)}</h3>${g[c].map(p =>
     `<div class="li"><span>${esc(p.nombre)}</span><b>${qty(sug(p))} ${esc(p.unidad)}</b></div>`).join('')}`).join('')
-    + `<p class="meta">Costo estimado: ${cop(total)}</p><button class="pri" style="width:100%" data-act="share">Compartir lista</button>`;
+    + `<p class="meta">Costo estimado: ${cop(total)}</p><button class="pri wide" data-act="share">Compartir lista</button>`;
+}
+
+const delMes = ym => S.caja.filter(c => dia(c.ts).startsWith(ym));
+const total = (L, tipo, medio) => suma(L.filter(c => c.tipo === tipo && (!medio || c.medio === medio)), c => c.monto);
+const mesNombre = ym => new Date(ym + '-15T12:00').toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
+
+function cajaView() {
+  mes ||= dia(Date.now()).slice(0, 7);
+  const L = delMes(mes).sort((a, b) => b.ts - a.ts), bal = total(L, 'in') - total(L, 'out');
+  const caja = (tipo, n) => `<div><small>${n}</small><b class="${tipo === 'in' ? 'pos' : 'neg'}">${cop(total(L, tipo))}</b>
+    <small>Efectivo ${cop(total(L, tipo, 'ef'))}</small><small>Consig. ${cop(total(L, tipo, 'cons'))}</small></div>`;
+  return `<div class="month"><button data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button><b>${mesNombre(mes)}</b>
+    <button data-act="mes" data-d="1" aria-label="Mes siguiente">›</button></div>
+    <div class="sum">${caja('in', 'Entró')}${caja('out', 'Salió')}</div>
+    <div class="sum"><div><small>Balance del mes</small><b class="${bal < 0 ? 'neg' : 'pos'}">${cop(bal)}</b></div></div>
+    <div class="grid"><button class="pri" data-act="pago" data-v="in">＋ Ingreso</button><button data-act="pago" data-v="out">− Gasto</button></div>
+    ${L.map(c => `<button class="row" data-act="editc" data-id="${c.id}"><span class="nm">${esc(c.nota || (c.tipo === 'in' ? 'Ingreso' : 'Gasto'))}
+      <small>${fecha(c.ts)} · ${MEDIO[c.medio]}</small></span><span class="qt ${c.tipo === 'in' ? 'pos' : 'neg'}">${c.tipo === 'in' ? '+' : '−'}${cop(c.monto)}</span></button>`).join('')
+    || '<div class="empty">Sin pagos este mes</div>'}`;
 }
 
 function eqView() {
-  const tot = S.emp.reduce((s, e) => s + e.saldo, 0);
+  const tot = suma(S.emp, e => e.saldo);
   return `<div class="sum"><div><small>Total que deben</small><b>${cop(tot)}</b></div></div>
     ${S.emp.map(e => `<button class="row" data-act="emp" data-id="${e.id}"><span class="nm">${esc(e.nombre)}</span>
     <span class="qt ${e.saldo > 0 ? 'neg' : ''}">${cop(e.saldo)}</span></button>`).join('') || '<div class="empty">Sin empleados</div>'}
-    <button class="fab" data-act="newe">＋ Empleado</button>`;
+    <button class="fab glass" data-act="newe">＋ Empleado</button>`;
 }
 
-const ajView = () => `<h3>Seguridad</h3><div class="grid"><button data-act="chpin">Cambiar PIN</button><button data-act="lock">Bloquear ya</button></div>
-  <h3>Almacenamiento</h3><p class="meta" id="stor">…</p>
-  <h3>Copia de seguridad</h3><div class="grid"><button data-act="exp">Guardar copia</button>
-  <button data-act="imp">Restaurar copia</button></div><input id="imp" type="file" accept="application/json" hidden>`;
+const ajView = () => `<h3>Copia de seguridad</h3><p class="meta">${S.lastBackup ? 'Última copia: ' + fecha(S.lastBackup) : 'Aún no has guardado ninguna copia.'}</p>
+  <div class="grid"><button class="pri" data-act="exp">Guardar copia</button><button data-act="imp">Restaurar copia</button></div>
+  <input id="imp" type="file" accept="application/json,.json" hidden>
+  <h3>Para Excel (CSV)</h3><div class="grid"><button data-act="csvinv">Inventario</button><button data-act="csvcaja">Caja</button></div>
+  <h3>Productos</h3><button class="wide" data-act="seed">Cargar insumos del negocio</button>
+  <h3>Seguridad</h3><div class="grid"><button data-act="chpin">Cambiar PIN</button><button data-act="lock">Bloquear ya</button></div>
+  <h3>Almacenamiento</h3><p class="meta" id="stor">…</p>`;
 
 async function storInfo() {
   const el = $('#stor'); if (!el) return;
@@ -137,54 +235,103 @@ async function storInfo() {
 }
 
 // ---------- hojas (modales) y avisos ----------
-function openSheet(h) {
-  const s = $('#sheet');
-  s.innerHTML = `<div class="bg" data-act="close"></div><div class="card">${h}</div>`;
-  s.hidden = false;
-  s.querySelector('input:not([type=radio])')?.focus();
-}
-const closeSheet = () => { $('#sheet').hidden = true; $('#sheet').innerHTML = ''; };
-
 let tt;
+const hideToast = () => { $('#toast').hidden = true; };
 function toast(msg, undo) {
   const t = $('#toast');
   t.innerHTML = esc(msg) + (undo ? '<button id="undo">Deshacer</button>' : '');
   t.hidden = false;
-  if (undo) $('#undo').onclick = () => { undo(); t.hidden = true; };
-  clearTimeout(tt); tt = setTimeout(() => t.hidden = true, undo ? 5000 : 2500);
+  if (undo) $('#undo').onclick = () => { hideToast(); undo(); };
+  clearTimeout(tt); tt = setTimeout(hideToast, undo ? 5000 : 2500);
 }
 
+function openSheet(h, focus = true) {
+  hideToast(); // un "Deshacer" viejo no debe revertir lo que se haga ahora
+  const s = $('#sheet');
+  s.innerHTML = `<div class="bg" data-act="close"></div><div class="card glass" role="dialog" aria-modal="true">
+    <button class="x" data-act="close" aria-label="Cerrar">✕</button>${h}</div>`;
+  s.hidden = false;
+  if (focus) s.querySelector('input:not([type=radio]):not([type=date])')?.focus();
+}
+const closeSheet = () => { $('#sheet').hidden = true; $('#sheet').innerHTML = ''; };
+
+const guardar = () => { persist(); closeSheet(); render(); };
+// Aplica un cambio y ofrece deshacerlo restaurando la foto anterior de los datos.
+function undoable(msg, change) {
+  const { productos, movs, emp, caja, draft } = S;
+  const antes = structuredClone({ productos, movs, emp, caja, draft });
+  change(); guardar();
+  toast(msg, () => { Object.assign(S, antes); guardar(); });
+}
+
+const radios = (name, opts, sel) => `<div class="chips wrap">${opts.map(([v, n]) =>
+  `<label class="chip"><input type="radio" name="${name}" value="${v}" ${v === sel ? 'checked' : ''}>${n}</label>`).join('')}</div>`;
+
 function prodSheet(id) {
-  const p = byId(id), h = S.movs.filter(m => m.pid === id).sort((a, b) => b.ts - a.ts).slice(0, 8);
+  const p = byId(id), h = S.movs.filter(m => m.pid === id).slice(-15).reverse();
   openSheet(`<h2>${esc(p.nombre)}</h2><p class="meta">${qty(p.stock)} ${esc(p.unidad)} · mín ${qty(p.min)} · ${cop(p.costo)}/${esc(p.unidad)}</p>
     <div class="grid"><button class="pri" data-act="mov" data-t="ENTRADA" data-id="${id}">＋ Entrada</button>
     <button data-act="mov" data-t="SALIDA" data-id="${id}">− Salida</button>
     <button data-act="mov" data-t="MERMA" data-id="${id}">Merma</button>
     <button data-act="mov" data-t="AJUSTE" data-id="${id}">Contar</button></div>
-    <h3>Últimos movimientos</h3>${h.map(m => `<div class="li"><span>${fecha(m.ts)} · ${TIPO[m.t]}${m.motivo ? ' · ' + esc(m.motivo) : ''}</span>
-    <b>${m.c > 0 ? '+' : ''}${qty(m.c)}</b></div>`).join('') || '<p class="meta">Sin movimientos</p>'}
-    <div class="grid"><button data-act="editp" data-id="${id}">Editar</button><button class="danger" style="margin:0" data-act="delp" data-id="${id}">Eliminar</button></div>`);
+    <h3>Movimientos <small>(toca uno para corregirlo)</small></h3>${h.map(m => `<button class="li" data-act="editm" data-id="${m.id}">
+    <span>${fecha(m.ts)} · ${TIPO[m.t]}${m.motivo ? ' · ' + esc(m.motivo) : ''}</span><b>${m.c > 0 ? '+' : ''}${qty(m.c)} ✎</b></button>`).join('') || '<p class="meta">Sin movimientos</p>'}
+    <div class="grid"><button data-act="editp" data-id="${id}">Editar producto</button><button class="danger" data-act="delp" data-id="${id}">Eliminar</button></div>`, false);
 }
 
 function movSheet(id, t) {
   const p = byId(id);
   openSheet(`<h2>${TIPO[t]} · ${esc(p.nombre)}</h2><form data-form="mov" data-id="${id}" data-t="${t}">
     <label>${t === 'AJUSTE' ? 'Cantidad contada' : 'Cantidad'} (${esc(p.unidad)})<input name="cant" inputmode="decimal" autocomplete="off" required></label>
-    ${t === 'ENTRADA' ? `<label>Costo por ${esc(p.unidad)} (opcional)<input name="costo" inputmode="decimal" value="${p.costo || ''}"></label>` : ''}
-    ${t === 'MERMA' ? `<div class="chips">${MOTIVOS.map((m, i) => `<label class="chip"><input type="radio" name="motivo" value="${m}" ${i ? '' : 'checked'}>${m}</label>`).join('')}</div>` : ''}
+    ${t === 'ENTRADA' ? `<label>Costo por ${esc(p.unidad)} (opcional)<input name="costo" inputmode="numeric" value="${p.costo ? txt(p.costo) : ''}"></label>
+      <label>¿Anotar el pago en Caja?</label>${radios('medio', [['', 'No'], ['ef', 'Efectivo'], ['cons', 'Consignación']], '')}` : ''}
+    ${t === 'MERMA' ? radios('motivo', MOTIVOS.map(m => [m, m]), MOTIVOS[0]) : ''}
     <button class="pri">Guardar</button></form>`);
+}
+
+// Stock que quedó justo después de un movimiento (se reconstruye desde el actual).
+function despues(m) {
+  const L = S.movs.filter(x => x.pid === m.pid), sig = L.slice(L.indexOf(m) + 1);
+  return { sig, stock: r3(byId(m.pid).stock - suma(sig, x => x.c)) };
+}
+
+function editMovSheet(mid) {
+  const m = S.movs.find(x => x.id === mid), p = byId(m.pid);
+  const val = m.t === 'AJUSTE' ? despues(m).stock : Math.abs(m.c);
+  openSheet(`<h2>Corregir ${TIPO[m.t].toLowerCase()}</h2><p class="meta">${esc(p.nombre)} · ${fecha(m.ts)}</p><form data-form="editm" data-id="${mid}">
+    <label>${m.t === 'AJUSTE' ? 'Cantidad contada' : 'Cantidad'} (${esc(p.unidad)})<input name="cant" inputmode="decimal" autocomplete="off" value="${txt(val)}" required></label>
+    ${m.t === 'ENTRADA' ? `<label>Costo por ${esc(p.unidad)}<input name="costo" inputmode="numeric" value="${m.costo ? txt(m.costo) : ''}"></label>` : ''}
+    ${m.t === 'MERMA' ? radios('motivo', MOTIVOS.map(x => [x, x]), m.motivo) : ''}
+    <button class="pri">Guardar corrección</button></form><button class="danger wide" data-act="delm" data-id="${mid}">Anular movimiento</button>`, false);
+}
+
+/* Corrige (valor) o anula (null) un movimiento. Un conteo posterior es la verdad física:
+   absorbe la diferencia y el stock actual no se mueve. Devuelve un error o la función que aplica. */
+function planCorreccion(m, valor) {
+  const p = byId(m.pid), { sig, stock } = despues(m);
+  const c = valor === null ? 0 : m.t === 'AJUSTE' ? r3(valor - (stock - m.c)) : m.t === 'ENTRADA' ? valor : -valor;
+  const dif = r3(c - m.c), conteo = sig.find(x => x.t === 'AJUSTE');
+  let s = r3(stock + dif);
+  for (const x of sig) { if (s < 0 || x === conteo) break; s = r3(s + x.c); }
+  if (s < 0) return { error: 'No se puede: el stock quedaría en negativo' };
+  return {
+    aplicar() {
+      if (conteo) conteo.c = r3(conteo.c - dif); else p.stock = r3(p.stock + dif);
+      m.c = c;
+    },
+  };
 }
 
 function prodForm(p) {
   openSheet(`<h2>${p ? 'Editar' : 'Nuevo'} producto</h2><form data-form="prod" data-id="${p?.id || ''}">
     <label>Nombre<input name="nombre" required value="${esc(p?.nombre)}"></label>
     <label>Categoría<input name="cat" list="cats" required value="${esc(p?.cat)}"></label>
-    <datalist id="cats">${CATS.map(c => `<option>${c}</option>`).join('')}</datalist>
-    <label>Unidad<select name="unidad">${UNIDADES.map(u => `<option ${p?.unidad === u ? 'selected' : ''}>${u}</option>`).join('')}</select></label>
-    ${p ? '' : '<label>Stock inicial<input name="stock" inputmode="decimal" value="0"></label>'}
-    <label>Mínimo (avisa al llegar a esta cantidad)<input name="min" inputmode="decimal" value="${p?.min ?? 0}"></label>
-    <label>Costo por unidad (COP)<input name="costo" inputmode="decimal" value="${p?.costo ?? 0}"></label>
-    <button class="pri">Guardar</button></form>`);
+    <datalist id="cats">${[...new Set([...CATS, ...S.productos.map(x => x.cat)])].map(c => `<option>${esc(c)}</option>`).join('')}</datalist>
+    <label>Unidad<select name="unidad">${[...new Set([...UNIDADES, ...(p ? [p.unidad] : [])])].map(u => `<option ${p?.unidad === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
+    ${p ? '' : '<label>Stock inicial<input name="stock" inputmode="decimal" placeholder="0"></label>'}
+    <label>Mínimo (avisa al llegar a esta cantidad)<input name="min" inputmode="decimal" value="${p?.min ? txt(p.min) : ''}" placeholder="0"></label>
+    <label>Costo por unidad (COP)<input name="costo" inputmode="numeric" value="${p?.costo ? txt(p.costo) : ''}" placeholder="0"></label>
+    <button class="pri">Guardar</button></form>`, !p);
 }
 
 function empSheet(id) {
@@ -192,9 +339,96 @@ function empSheet(id) {
   openSheet(`<h2>${esc(e.nombre)}</h2><p class="meta">Debe: <b class="${e.saldo > 0 ? 'neg' : ''}">${cop(e.saldo)}</b></p>
     <div class="grid"><button class="pri" data-act="cta" data-s="mas" data-id="${id}">＋ Suma deuda</button>
     <button data-act="cta" data-s="ab" data-id="${id}">Abono</button></div><h3>Historial</h3>
-    ${[...e.h].reverse().slice(0, 10).map(x => `<div class="li"><span>${fecha(x.ts)}${x.nota ? ' · ' + esc(x.nota) : ''}</span><b>${cop(x.monto)}</b></div>`).join('') || '<p class="meta">Sin movimientos</p>'}
-    <button class="danger" data-act="dele" data-id="${id}">Eliminar empleado</button>`);
+    ${[...e.h].reverse().slice(0, 10).map(x => `<div class="li"><span>${fecha(x.ts)}${x.medio ? ' · ' + MEDIO[x.medio] : ''}${x.nota ? ' · ' + esc(x.nota) : ''}</span><b>${cop(x.monto)}</b></div>`).join('') || '<p class="meta">Sin movimientos</p>'}
+    <button class="danger wide" data-act="dele" data-id="${id}">Eliminar empleado</button>`, false);
 }
+
+function pagoSheet(tipo, c) {
+  const sugeridas = tipo === 'in' ? ['Ventas del día', 'Domicilios'] : ['Pan', 'Carnes', 'Gaseosas', 'Salsas', 'Empaques', 'Servicios', 'Sueldos', 'Arriendo'];
+  openSheet(`<h2>${c ? 'Editar' : 'Nuevo'} ${tipo === 'in' ? 'ingreso' : 'gasto'}</h2><form data-form="pago" data-id="${c?.id || ''}" data-tipo="${tipo}">
+    <label>Monto (COP)<input name="monto" inputmode="numeric" autocomplete="off" value="${c ? txt(c.monto) : ''}" required></label>
+    ${radios('medio', [['ef', 'Efectivo'], ['cons', 'Consignación']], c?.medio || 'ef')}
+    <label>Concepto<input name="nota" list="notas" value="${esc(c?.nota)}" placeholder="${sugeridas[0]}"></label>
+    <datalist id="notas">${sugeridas.map(n => `<option>${n}</option>`).join('')}</datalist>
+    <label>Fecha<input name="fecha" type="date" value="${dia(c?.ts || Date.now())}" required></label>
+    <button class="pri">Guardar</button></form>
+    ${c ? `<button class="danger wide" data-act="delc" data-id="${c.id}">Eliminar</button>` : ''}`, !c);
+}
+
+// ---------- gráficas ----------
+const GRAF = [['valor', 'Valor por categoría'], ['meses', 'Entró vs salió'], ['medio', 'Efectivo vs consig.'], ['consumo', 'Más consumido'], ['merma', 'Merma']];
+
+function barras(datos, vacio) {
+  const L = datos.filter(d => d[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8), max = L[0]?.[1];
+  return L.map(([n, v]) => `<div class="hbar"><div><span>${esc(n)}</span><b>${cop(v)}</b></div><i style="width:${Math.max(2, v / max * 100)}%"></i></div>`).join('')
+    || `<div class="empty">${vacio}</div>`;
+}
+const sumarPor = (L, clave, valor) => Object.entries(L.reduce((o, x) => { const k = clave(x); o[k] = (o[k] || 0) + valor(x); return o; }, {}));
+const leyenda = items => `<div class="legend">${items.map(([cls, n, v]) => `<div><i class="${cls}"></i><span>${n}</span>${v === undefined ? '' : `<b>${cop(v)}</b>`}</div>`).join('')}</div>`;
+
+const CHART = {
+  valor: () => '<p class="meta">Plata invertida en lo que hay hoy.</p>'
+    + barras(sumarPor(S.productos, p => p.cat, p => p.stock * p.costo), 'Pon el costo a los productos para ver esta gráfica.'),
+  meses() {
+    const M = [...Array(6)].map((_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + i); const L = delMes(dia(d).slice(0, 7));
+      return { n: d.toLocaleDateString('es-CO', { month: 'short' }).replace('.', ''), in: total(L, 'in'), out: total(L, 'out') }; });
+    const max = Math.max(...M.flatMap(m => [m.in, m.out]));
+    if (!max) return '<div class="empty">Aún no hay pagos en Caja.</div>';
+    return leyenda([['s1', 'Entró'], ['s2', 'Salió']])
+      + `<div class="cols" aria-hidden="true">${M.map(m => `<div><span><i class="s1" style="height:${m.in / max * 100}%"></i><i class="s2" style="height:${m.out / max * 100}%"></i></span><small>${m.n}</small></div>`).join('')}</div>
+      <table><tr><th>Mes</th><th>Entró</th><th>Salió</th></tr>${M.filter(m => m.in || m.out).map(m => `<tr><td>${m.n}</td><td>${cop(m.in)}</td><td>${cop(m.out)}</td></tr>`).join('')}</table>`;
+  },
+  medio() {
+    const L = delMes(dia(Date.now()).slice(0, 7));
+    const dona = (tipo, n) => {
+      const ef = total(L, tipo, 'ef'), cons = total(L, tipo, 'cons');
+      if (!ef && !cons) return `<h3>${n} este mes</h3><p class="meta">Sin pagos</p>`;
+      const p = ef / (ef + cons) * 100;
+      return `<h3>${n} este mes</h3><div class="donut-row"><div class="donut" style="--p:${p}%" role="img" aria-label="Efectivo ${Math.round(p)}%"><b>${Math.round(p)}%<small>efectivo</small></b></div>
+        ${leyenda([['s1', 'Efectivo', ef], ['s2', 'Consignación', cons]])}</div>`;
+    };
+    return dona('in', 'Entró') + dona('out', 'Salió');
+  },
+  consumo() {
+    const desde = Date.now() - 30 * 864e5;
+    // Salidas y faltantes encontrados al contar: así sirve aunque solo se hagan conteos.
+    const L = S.movs.filter(m => m.ts >= desde && m.c < 0 && (m.t === 'SALIDA' || m.t === 'AJUSTE'));
+    return '<p class="meta">Últimos 30 días, en pesos (salidas y faltantes al contar).</p>'
+      + barras(sumarPor(L, m => byId(m.pid)?.nombre || '—', m => -m.c * m.costo), 'Sin consumo registrado (o los productos no tienen costo).');
+  },
+  merma: () => '<p class="meta">Lo perdido este mes, por motivo.</p>'
+    + barras(sumarPor(mermas(), m => m.motivo || 'Otro', m => -m.c * m.costo), 'Sin merma este mes 🎉'),
+};
+
+function chartSheet(k) {
+  openSheet(`<h2>Gráficas</h2><div class="chips wrap">${GRAF.map(([v, n]) => `<button class="chip ${v === k ? 'on' : ''}" data-act="chart" data-v="${v}" aria-pressed="${v === k}">${n}</button>`).join('')}</div>${CHART[k]()}`, false);
+}
+
+// ---------- archivos ----------
+// Devuelve true solo si el archivo salió (en iOS el usuario puede cancelar la hoja de compartir).
+async function saveFile(name, type, content) {
+  const f = new File([content], name, { type });
+  if (navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return true; }
+    catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir el archivo'); return false; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  return true;
+}
+
+// Excel en español usa ";" y coma decimal. El apóstrofo evita que un nombre se ejecute como fórmula.
+const csv = rows => '﻿' + rows.map(r => r.map(v => {
+  if (typeof v === 'number') return txt(v);
+  let s = String(v ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}).join(';')).join('\r\n');
+
+const csvInv = () => csv([['Producto', 'Categoría', 'Unidad', 'Stock', 'Mínimo', 'Costo', 'Valor', 'Estado'],
+  ...[...S.productos].sort(porCat).map(p => [p.nombre, p.cat, p.unidad, p.stock, p.min, p.costo, r3(p.stock * p.costo), stTxt[st(p)]])]);
+const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto'],
+  ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto])]);
 
 // ---------- acciones (clicks) ----------
 const ACT = {
@@ -218,7 +452,7 @@ const ACT = {
     }
     pinBuf = ''; persist(); render();
   },
-  tab({ v }) { view = v; render(); scrollTo(0, 0); },
+  tab({ v }) { view = v; q = ''; cat = ''; mes = ''; render(); scrollTo(0, 0); },
   cat({ v }) { cat = v; render(); },
   close: closeSheet,
   newp() { prodForm(); },
@@ -226,29 +460,72 @@ const ACT = {
   mov({ id, t }) { movSheet(id, t); },
   editp({ id }) { prodForm(byId(id)); },
   delp({ id }) {
-    const p = byId(id), ms = S.movs.filter(m => m.pid === id);
-    S.productos = S.productos.filter(x => x !== p); S.movs = S.movs.filter(m => m.pid !== id);
-    persist(); closeSheet(); render();
-    toast('Producto eliminado', () => { S.productos.push(p); S.movs.push(...ms); persist(); render(); });
+    undoable('Producto eliminado', () => {
+      S.productos = S.productos.filter(x => x.id !== id); S.movs = S.movs.filter(m => m.pid !== id); delete S.draft[id];
+    });
+  },
+  editm({ id }) { editMovSheet(id); },
+  delm({ id }) {
+    const m = S.movs.find(x => x.id === id), plan = planCorreccion(m, null);
+    if (plan.error) return toast(plan.error);
+    undoable('Movimiento anulado', () => {
+      plan.aplicar(); S.movs = S.movs.filter(x => x !== m); S.caja = S.caja.filter(c => c.movId !== id);
+    });
+  },
+  seed() {
+    const hay = new Set(S.productos.map(p => norm(p.nombre)));
+    const nuevos = SEED.flatMap(([c, unidad, L]) => L.filter(n => !hay.has(norm(n)))
+      .map(nombre => ({ id: uid(), nombre, cat: c, unidad, min: 0, costo: 0, stock: 0 })));
+    if (!nuevos.length) return toast('Ya están todos cargados');
+    undoable(`${nuevos.length} productos agregados`, () => S.productos.push(...nuevos));
+  },
+  count() { counting = true; q = ''; cat = ''; closeSheet(); hideToast(); render(); scrollTo(0, 0); },
+  exitcount() { counting = false; q = ''; cat = ''; render(); scrollTo(0, 0); },
+  clear() {
+    if (!Object.keys(S.draft).length) return;
+    undoable('Conteo borrado', () => { S.draft = {}; });
+  },
+  step({ id, d }) {
+    const el = $(`[data-cnt="${id}"]`), actual = el.value.trim() === '' ? byId(id).stock : num(el.value);
+    el.value = txt(Math.max(0, (Number.isNaN(actual) ? 0 : actual) + Number(d)));
+    setDraft(id, el.value);
+  },
+  savecount() {
+    const L = Object.entries(S.draft).map(([id, v]) => [byId(id), num(v)]);
+    if (!L.length) return toast('Aún no has contado nada');
+    const mal = L.find(([, v]) => !(v >= 0));
+    if (mal) return toast(`Revisa la cantidad de ${mal[0].nombre}`);
+    counting = false; q = ''; cat = '';
+    // Se registra aunque no cambie: es la prueba de que ese día se contó (y fija el stock ante correcciones).
+    undoable(`Conteo guardado (${L.length})`, () => {
+      for (const [p, v] of L) { S.movs.push({ id: uid(), pid: p.id, t: 'AJUSTE', c: r3(v - p.stock), costo: p.costo, motivo: '', ts: Date.now() }); p.stock = r3(v); }
+      S.draft = {};
+    });
+    scrollTo(0, 0);
   },
   share() {
-    const txt = 'Pedido ' + new Date().toLocaleDateString('es-CO') + '\n'
+    const t = 'Pedido ' + new Date().toLocaleDateString('es-CO') + '\n'
       + S.productos.filter(low).map(p => `• ${p.nombre}: ${qty(sug(p))} ${p.unidad}`).join('\n');
-    navigator.share ? navigator.share({ text: txt }).catch(() => {}) : window.open('https://wa.me/?text=' + encodeURIComponent(txt));
+    navigator.share ? navigator.share({ text: t }).catch(() => {}) : window.open('https://wa.me/?text=' + encodeURIComponent(t));
   },
+  charts() { chartSheet(view === 'caja' ? 'meses' : 'valor'); },
+  chart({ v }) { chartSheet(v); },
+  mes({ d }) {
+    const x = new Date(mes + '-15T12:00'); x.setMonth(x.getMonth() + Number(d)); mes = dia(x).slice(0, 7); render();
+  },
+  pago({ v }) { pagoSheet(v); },
+  editc({ id }) { const c = S.caja.find(x => x.id === id); pagoSheet(c.tipo, c); },
+  delc({ id }) { undoable('Pago eliminado', () => { S.caja = S.caja.filter(c => c.id !== id); }); },
   newe() { openSheet('<h2>Nuevo empleado</h2><form data-form="emp"><label>Nombre<input name="nombre" required></label><button class="pri">Guardar</button></form>'); },
   emp({ id }) { empSheet(id); },
   cta({ id, s }) {
     const e = byId(id);
     openSheet(`<h2>${s === 'mas' ? 'Suma deuda' : 'Abono'} · ${esc(e.nombre)}</h2><form data-form="cuenta" data-id="${id}" data-s="${s}">
-      <label>Monto (COP)<input name="monto" inputmode="numeric" required></label>
+      <label>Monto (COP)<input name="monto" inputmode="numeric" autocomplete="off" required></label>
+      ${s === 'ab' ? radios('medio', Object.entries(MEDIO), 'ef') : ''}
       <label>Nota (opcional)<input name="nota"></label><button class="pri">Guardar</button></form>`);
   },
-  dele({ id }) {
-    const e = byId(id);
-    S.emp = S.emp.filter(x => x !== e); persist(); closeSheet(); render();
-    toast('Empleado eliminado', () => { S.emp.push(e); persist(); render(); });
-  },
+  dele({ id }) { undoable('Empleado eliminado', () => { S.emp = S.emp.filter(x => x.id !== id); }); },
   chpin() {
     openSheet(`<h2>Cambiar PIN</h2><form data-form="chpin">
       <label>PIN actual<input name="a" type="password" inputmode="numeric" maxlength="6" required></label>
@@ -256,14 +533,16 @@ const ACT = {
       <label>Confirmar PIN nuevo<input name="c" type="password" inputmode="numeric" maxlength="6" required></label>
       <button class="pri">Guardar</button></form>`);
   },
-  lock() { locked = true; pinBuf = ''; render(); },
+  lock() { lock(); },
   async exp() {
-    const name = `inventario-${new Date().toISOString().slice(0, 10)}.json`;
-    const blob = new Blob([JSON.stringify(S)], { type: 'application/json' }), f = new File([blob], name, { type: 'application/json' });
-    if (navigator.canShare?.({ files: [f] })) return navigator.share({ files: [f] }).catch(() => {});
-    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    const ts = Date.now();
+    // Nombre fijo: al "Reemplazar" en Archivos no se acumulan copias.
+    if (!await saveFile('inventario.json', 'application/json', JSON.stringify({ ...S, lastBackup: ts }))) return;
+    S.lastBackup = ts; persist(); render(); toast('Copia guardada');
   },
   imp() { $('#imp').click(); },
+  csvinv() { saveFile('inventario.csv', 'text/csv', csvInv()); },
+  csvcaja() { saveFile('caja.csv', 'text/csv', csvCaja()); },
 };
 
 // ---------- formularios ----------
@@ -271,35 +550,71 @@ const FORM = {
   mov(d, { id, t }) {
     const p = byId(id), c = num(d.cant);
     if (!(c >= 0) || (t !== 'AJUSTE' && c <= 0)) return toast('Cantidad inválida');
-    const prev = { stock: p.stock, costo: p.costo };
-    let delta;
-    if (t === 'AJUSTE') { delta = r3(c - p.stock); p.stock = c; }
-    else if (t === 'ENTRADA') { delta = c; p.stock = r3(p.stock + c); const k = num(d.costo); if (k > 0) p.costo = k; }
-    else {
-      if (c > p.stock) return toast(`Solo hay ${qty(p.stock)} ${p.unidad}`);
-      delta = -c; p.stock = r3(p.stock - c);
-    }
-    const m = { id: uid(), pid: id, t, c: delta, costo: p.costo, motivo: d.motivo || '', ts: Date.now() };
-    S.movs.push(m); persist(); closeSheet(); render();
-    toast('Guardado', () => { Object.assign(p, prev); S.movs = S.movs.filter(x => x.id !== m.id); persist(); render(); });
+    if ((t === 'SALIDA' || t === 'MERMA') && c > p.stock) return toast(`Solo hay ${qty(p.stock)} ${p.unidad}`);
+    const k = d.costo ? money(d.costo) : 0;
+    if (d.costo && !(k >= 0)) return toast('Costo inválido');
+    if (d.medio && !(k || p.costo)) return toast('Para anotar el pago, escribe el costo');
+    undoable('Guardado', () => {
+      const delta = t === 'AJUSTE' ? r3(c - p.stock) : t === 'ENTRADA' ? c : -c;
+      p.stock = r3(p.stock + delta);
+      if (k > 0) p.costo = k;
+      const m = { id: uid(), pid: id, t, c: delta, costo: p.costo, motivo: d.motivo || '', ts: Date.now() };
+      S.movs.push(m); delete S.draft[id];
+      if (d.medio) S.caja.push({ id: uid(), ts: m.ts, tipo: 'out', medio: d.medio, monto: Math.round(c * m.costo), nota: `${p.nombre} × ${qty(c)}`, movId: m.id });
+    });
+  },
+  editm(d, { id }) {
+    const m = S.movs.find(x => x.id === id), p = byId(m.pid), v = num(d.cant);
+    if (!(v >= 0) || (m.t !== 'AJUSTE' && v <= 0)) return toast('Cantidad inválida');
+    const k = d.costo ? money(d.costo) : m.costo;
+    if (!(k >= 0)) return toast('Costo inválido');
+    const plan = planCorreccion(m, v);
+    if (plan.error) return toast(plan.error);
+    undoable('Movimiento corregido', () => {
+      plan.aplicar();
+      if (m.t === 'MERMA') m.motivo = d.motivo || m.motivo;
+      if (m.t === 'ENTRADA') {
+        m.costo = k;
+        if (S.movs.filter(x => x.pid === p.id && x.t === 'ENTRADA').at(-1) === m && k > 0) p.costo = k;
+        const pago = S.caja.find(x => x.movId === m.id);
+        if (pago) { pago.monto = Math.round(v * k); pago.nota = `${p.nombre} × ${qty(v)}`; }
+      }
+      delete S.draft[p.id];
+    });
   },
   prod(d, { id }) {
-    const o = { nombre: d.nombre.trim(), cat: d.cat.trim() || 'Otros', unidad: d.unidad, min: num(d.min) || 0, costo: num(d.costo) || 0 };
-    if (!o.nombre) return;
-    if (id) Object.assign(byId(id), o); else S.productos.push({ id: uid(), ...o, stock: r3(num(d.stock) || 0) });
-    persist(); closeSheet(); render();
+    const min = d.min.trim() ? num(d.min) : 0, costo = d.costo.trim() ? money(d.costo) : 0, stock = d.stock?.trim() ? num(d.stock) : 0;
+    const o = { nombre: d.nombre.trim(), cat: d.cat.trim() || 'Otros', unidad: d.unidad, min, costo };
+    if (!o.nombre) return toast('Escribe el nombre');
+    if (!(min >= 0 && costo >= 0 && stock >= 0)) return toast('Revisa los números');
+    if (id) Object.assign(byId(id), o); else S.productos.push({ id: uid(), ...o, stock: r3(stock) });
+    guardar();
+  },
+  pago(d, { id, tipo }) {
+    const monto = money(d.monto);
+    if (!(monto > 0)) return toast('Monto inválido');
+    const viejo = S.caja.find(c => c.id === id);
+    const ts = viejo && dia(viejo.ts) === d.fecha ? viejo.ts : d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
+    if (!ts) return toast('Fecha inválida');
+    const o = { ts, tipo, medio: d.medio, monto, nota: d.nota.trim() };
+    if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
+    mes = dia(ts).slice(0, 7);
+    guardar(); toast('Guardado');
   },
   emp(d) {
     if (!d.nombre.trim()) return;
     S.emp.push({ id: uid(), nombre: d.nombre.trim(), saldo: 0, h: [] });
-    persist(); closeSheet(); render();
+    guardar();
   },
   cuenta(d, { id, s }) {
-    const e = byId(id), m = num(d.monto);
+    const m = money(d.monto);
     if (!(m > 0)) return toast('Monto inválido');
-    const delta = s === 'mas' ? m : -m;
-    e.saldo = r3(e.saldo + delta); e.h.push({ ts: Date.now(), monto: delta, nota: d.nota.trim() });
-    persist(); closeSheet(); render();
+    undoable('Guardado', () => {
+      const e = byId(id), delta = s === 'mas' ? m : -m, ts = Date.now();
+      e.saldo = r3(e.saldo + delta); e.h.push({ ts, monto: delta, medio: d.medio, nota: d.nota.trim() });
+      // Un abono en efectivo o consignación es plata que entra; el descuento de nómina no.
+      if (d.medio === 'ef' || d.medio === 'cons') S.caja.push({ id: uid(), ts, tipo: 'in', medio: d.medio, monto: m, nota: `Abono ${e.nombre}` });
+    });
   },
   async chpin(d) {
     if (await hashPin(d.a, S.pin.salt) !== S.pin.hash) return toast('PIN actual incorrecto');
@@ -310,6 +625,8 @@ const FORM = {
 };
 
 // ---------- eventos ----------
+function lock() { locked = true; pinBuf = ''; closeSheet(); hideToast(); render(); }
+
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (b) ACT[b.dataset.act]?.(b.dataset);
@@ -320,26 +637,28 @@ document.addEventListener('submit', e => {
   FORM[f.dataset.form]?.(Object.fromEntries(new FormData(f)), f.dataset);
 });
 document.addEventListener('input', e => {
-  if (e.target.id === 'q') { q = e.target.value; $('#list').innerHTML = listHTML(); }
+  if (e.target.id === 'q') { q = e.target.value; $('#list').innerHTML = counting ? countList() : listHTML(); }
+  else if (e.target.dataset.cnt) setDraft(e.target.dataset.cnt, e.target.value);
 });
 document.addEventListener('change', async e => {
   if (e.target.id !== 'imp') return;
   try {
     const d = JSON.parse(await e.target.files[0].text());
-    if (!Array.isArray(d.productos) || !Array.isArray(d.movs) || !Array.isArray(d.emp)) throw 0;
+    if (![d.productos, d.movs, d.emp, d.caja ?? []].every(Array.isArray)) throw 0;
     if (!confirm('¿Reemplazar todos los datos actuales con esta copia?')) return;
-    S = { ...EMPTY(), ...d }; locked = true; pinBuf = ''; await persist(); render();
+    S = { ...EMPTY(), ...d }; S.since ||= Date.now(); await persist(); lock();
   } catch { toast('Archivo inválido'); }
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
-  else if (S?.pin && !locked && Date.now() - hiddenAt > 120000) { locked = true; pinBuf = ''; render(); }
+  else if (S?.pin && !locked && Date.now() - hiddenAt > 120000) lock();
 });
 
 // ---------- arranque ----------
 (async () => {
   try { S = { ...EMPTY(), ...(await kv('readonly', s => s.get('state'))) }; }
   catch { return document.body.textContent = 'Este navegador no permite guardar datos. Abre la app desde el icono instalado.'; }
+  if (!S.since) { S.since = Date.now(); persist(); }
   navigator.storage?.persist?.();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   render();

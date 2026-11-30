@@ -1,10 +1,11 @@
 // Cache-first con actualización en segundo plano: abre offline y se actualiza solo en la siguiente apertura.
-const V = 'inv-v1';
+const V = 'inv-v2';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/192.png', 'icons/512.png', 'icons/apple-touch-180.png'];
 
 self.addEventListener('install', e =>
-  e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting())));
+  // cache:'reload' salta la caché HTTP: así una versión nueva nunca se llena con archivos viejos.
+  e.waitUntil(caches.open(V).then(c => c.addAll(ASSETS.map(a => new Request(a, { cache: 'reload' })))).then(() => self.skipWaiting())));
 
 self.addEventListener('activate', e =>
   e.waitUntil(caches.keys()
