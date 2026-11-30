@@ -271,7 +271,7 @@ function cajaView() {
     <div class="month"><button data-act="mover" data-d="-1" aria-label="Anterior">‹</button><b>${titulo(periodo)}</b>
     <button data-act="mover" data-d="1" aria-label="Siguiente">›</button></div>
     <button class="pri wide" data-act="cierre">${porDia && cerrado ? 'Editar cierre' : 'Cierre'} ${otro && periodo < hoyVisto ? otro : 'del día'}</button>
-    <button class="wide" data-act="pago" data-v="out">− Anotar gasto ${otro}</button>
+    <button class="wide" data-act="pago" data-v="out">− Anotar gasto ${periodo < hoyVisto ? otro : ''}</button>
     <div class="sum">${caja('Vendido', 'pos', ventas, venta(L, 'ef'), venta(L, 'cons'))}${caja('Gastos', 'neg', gastos, total(L, 'out', 'ef'), total(L, 'out', 'cons'))}</div>
     ${porDia && !cerrado ? '<p class="meta">Falta el cierre de este día: las ganancias aún no están completas.</p>' : ''}
     ${gana('Ganancia con gastos', ventas - gastos, 'Vendido menos gastos y turnos.')}
@@ -453,13 +453,15 @@ function cierreSheet(f, aviso) {
 function pagoSheet(tipo, c) {
   const sugeridas = tipo === 'in' ? ['Ventas del día'] : ['Pan', 'Carnes', 'Gaseosas', 'Salsas', 'Empaques', 'Servicios', 'Arriendo'];
   const fechaIni = c?.ts || (periodo.length > 7 ? new Date(periodo + 'T12:00').getTime() : Date.now());
+  const hoy = jornada(Date.now()), max = tipo === 'out' ? hoy : ''; // un gasto no puede ser de un día futuro
+  const f = !c && max && jornada(fechaIni) > max ? max : jornada(fechaIni);
   openSheet(`<h2>${c ? 'Editar' : 'Nuevo'} ${tipo === 'in' ? 'ingreso' : 'gasto'}</h2><form data-form="pago" data-id="${c?.id || ''}" data-tipo="${tipo}">
     <label>Monto (COP)<input name="monto" inputmode="numeric" autocomplete="off" value="${c ? txt(c.monto) : ''}" required></label>
     ${tipo === 'in' ? radios('medio', [['ef', 'Efectivo'], ['cons', 'Consignación']], c?.medio || 'ef')
       : `<label>¿Con qué se pagó?</label>${radios('medio', ORIGEN, c && (c.delDia ? 'efd' : c.medio))}`}
     <label>Concepto<input name="nota" list="notas" value="${esc(c?.nota)}" placeholder="${sugeridas[0]}"></label>
     <datalist id="notas">${sugeridas.map(n => `<option>${n}</option>`).join('')}</datalist>
-    <label>Fecha<input name="fecha" type="date" value="${jornada(fechaIni)}" required></label>
+    <label>Fecha<input name="fecha" type="date" value="${f}" ${max ? `max="${max}"` : ''} required></label>
     <button class="pri">Guardar</button></form>
     ${c ? `<button class="danger wide" data-act="delc" data-id="${c.id}">Eliminar</button>` : ''}`, !c);
 }
@@ -738,8 +740,8 @@ const FORM = {
     if (!d.medio) return toast('Elige con qué se pagó');
     const viejo = S.caja.find(c => c.id === id);
     const ts = viejo && jornada(viejo.ts) === d.fecha ? viejo.ts : d.fecha === jornada(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
-    if (!ts) return toast('Fecha inválida');
     const t = viejo?.abonoId ? 'in' : tipo;
+    if (!ts || (t === 'out' && d.fecha > jornada(Date.now()))) return toast('Fecha inválida');
     const o = { ts, tipo: t, ...(t === 'out' ? origen(d.medio) : { medio: d.medio }), monto, nota: d.nota.trim() };
     periodo = jornada(ts).slice(0, periodo.length || 10);
     if (viejo?.abonoId) return undoable('Guardado', () => { ajustarAbono(viejo, o); Object.assign(viejo, o); });

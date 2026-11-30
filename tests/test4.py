@@ -434,6 +434,30 @@ def las_pantallas_muestran_la_fecha_de_la_jornada(page):  # BUG-021 / EVA-013
     assert aviso.count() == 0
 
 
+@caso
+def un_gasto_no_se_guarda_con_jornada_futura(page):  # BUG-022
+    ev = page.evaluate
+    tab(page, 'caja')
+    boton = '[data-act=pago][data-v=out]'
+    # de madrugada la fecha del calendario (11) todavía es futura: la jornada es el 10
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    page.click(boton)
+    assert page.get_attribute('#sheet [name=fecha]', 'max') == '2026-11-10'
+    page.fill('#sheet [name=monto]', '500')
+    page.click('#sheet label.chip:has([value=ef])')
+    page.fill('#sheet [name=fecha]', '2026-11-11')
+    save_form(page)  # el campo no deja enviarlo
+    assert ev('S.caja.length') == 0
+    ev("FORM.pago({ monto: '500', medio: 'ef', nota: '', fecha: '2026-11-11' }, { id: '', tipo: 'out' })")
+    assert ev('S.caja.length') == 0 and 'Fecha inválida' in page.inner_text('#toast')
+    cerrar_hoja(page)
+    # mirando un día futuro, el gasto es el de hoy: ni el botón ni el campo proponen esa fecha
+    page.click('[data-act=mover][data-d="1"]')
+    assert page.inner_text(boton) == '− Anotar gasto'
+    page.click(boton)
+    assert fecha_hoja(page) == '2026-11-10'
+
+
 # --- fin ---
 
 
