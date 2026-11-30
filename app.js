@@ -231,7 +231,17 @@ const total = (L, tipo, medio) => suma(L.filter(c => c.tipo === tipo && (!medio 
    Los turnos se pagan después de contar, así que no se suman. */
 const venta = (L, medio) => suma(L.filter(c => (!medio || c.medio === medio) && (c.tipo === 'in' ? !c.abonoId : c.delDia)), c => c.monto);
 // Lo que se consumió según el inventario: salidas, merma y faltantes encontrados al contar.
-const usado = pre => S.movs.filter(m => m.t !== 'ENTRADA' && m.c < 0 && dia(m.ts).startsWith(pre));
+// Los conteos de un producto en un mismo día se netean: un número mal digitado y vuelto a contar no es consumo.
+function consumos(L) {
+  const otros = [], conteos = new Map();
+  for (const m of L) {
+    if (m.t !== 'AJUSTE') { otros.push(m); continue; }
+    const k = m.pid + dia(m.ts);
+    conteos.set(k, { ...m, c: r3(m.c + (conteos.get(k)?.c || 0)) });
+  }
+  return [...otros, ...conteos.values()].filter(m => m.c < 0);
+}
+const usado = pre => consumos(S.movs.filter(m => m.t !== 'ENTRADA' && dia(m.ts).startsWith(pre)));
 const costoDe = m => m.costo || byId(m.pid)?.costo || 0;
 const titulo = p => new Date((p.length > 7 ? p : p + '-15') + 'T12:00')
   .toLocaleDateString('es-CO', p.length > 7 ? { weekday: 'long', day: 'numeric', month: 'long' } : { month: 'long', year: 'numeric' });
@@ -463,7 +473,7 @@ const CHART = {
   consumo() {
     const desde = Date.now() - 30 * 864e5;
     // Salidas y faltantes encontrados al contar: así sirve aunque solo se hagan conteos.
-    const L = S.movs.filter(m => m.ts >= desde && m.c < 0 && (m.t === 'SALIDA' || m.t === 'AJUSTE'));
+    const L = consumos(S.movs.filter(m => m.ts >= desde && (m.t === 'SALIDA' || m.t === 'AJUSTE')));
     return '<p class="meta">Últimos 30 días, en pesos (salidas y faltantes al contar).</p>'
       + barras(sumarPor(L, m => byId(m.pid)?.nombre || '—', m => -m.c * m.costo), 'Sin consumo registrado (o los productos no tienen costo).');
   },

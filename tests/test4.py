@@ -125,6 +125,40 @@ def cambiar_fecha_del_cierre(page):  # BUG-011 / EVA-007
     assert ev(REG) == original
 
 
+def con_pan(page, **extra):
+    page.evaluate("p => { S.productos.push(p); persist(); render(); }",
+                  {'id': 'p1', 'nombre': 'Pan', 'cat': 'Panes', 'unidad': 'und', 'min': 0, 'costo': 1000, 'stock': 50, **extra})
+
+
+def mov(page, t, cant, costo=''):
+    page.evaluate("([t, cant, costo]) => FORM.mov({ cant, costo }, { id: 'p1', t })", [t, cant, costo])
+
+
+USADO = "suma(usado(dia(Date.now())), m => -m.c * costoDe(m))"
+
+
+@caso
+def conteos_del_mismo_dia_se_netean(page):  # BUG-012
+    ev = page.evaluate
+    con_pan(page)
+    grafica = lambda: (ev("chartSheet('consumo')"), page.inner_text('#sheet'))[1]
+    mov(page, 'AJUSTE', '5')  # mal digitado
+    mov(page, 'AJUSTE', '50')  # vuelto a contar
+    assert ev(USADO) == 0
+    assert 'Sin consumo registrado' in grafica()
+    # el neto del día sí cuenta, aparte de las salidas y la merma
+    mov(page, 'AJUSTE', '40')
+    mov(page, 'AJUSTE', '45')
+    mov(page, 'SALIDA', '3')
+    mov(page, 'MERMA', '2')
+    assert ev(USADO) == 10000
+    assert '8.000' in grafica()  # 5 del conteo y 3 de salida; la merma tiene su gráfica
+    # días distintos no se compensan
+    page.clock.set_system_time(hora(11))
+    mov(page, 'AJUSTE', '50')
+    assert ev("suma(usado('2026-11'), m => -m.c * costoDe(m))") == 10000
+
+
 # --- fin ---
 
 
