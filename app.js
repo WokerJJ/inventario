@@ -346,8 +346,10 @@ function planCorreccion(m, valor) {
 function prodForm(p) {
   openSheet(`<h2>${p ? 'Editar' : 'Nuevo'} producto</h2><form data-form="prod" data-id="${p?.id || ''}">
     <label>Nombre<input name="nombre" required value="${esc(p?.nombre)}"></label>
-    <label>Categoría<input name="cat" list="cats" required value="${esc(p?.cat)}"></label>
-    <datalist id="cats">${[...new Set([...CATS, ...S.productos.map(x => x.cat)])].map(c => `<option>${esc(c)}</option>`).join('')}</datalist>
+    <label>Categoría<select name="cat">${p ? '' : '<option value="" disabled selected>Elige una…</option>'}
+      ${[...new Set([...CATS, ...S.productos.map(x => x.cat)])].map(c => `<option value="${esc(c)}" ${p?.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      <option value="+">＋ Nueva categoría…</option></select></label>
+    <label id="catn" hidden>Nombre de la categoría<input name="catn" autocomplete="off"></label>
     <label>Unidad<select name="unidad">${[...new Set([...UNIDADES, ...(p ? [p.unidad] : [])])].map(u => `<option ${p?.unidad === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
     ${p ? '' : '<label>Stock inicial<input name="stock" inputmode="decimal" placeholder="0"></label>'}
     <label>Mínimo (avisa al llegar a esta cantidad)<input name="min" inputmode="decimal" value="${p?.min ? txt(p.min) : ''}" placeholder="0"></label>
@@ -630,8 +632,9 @@ const FORM = {
   },
   prod(d, { id }) {
     const min = d.min.trim() ? num(d.min) : 0, costo = d.costo.trim() ? money(d.costo) : 0, stock = d.stock?.trim() ? num(d.stock) : 0;
-    const o = { nombre: d.nombre.trim(), cat: d.cat.trim() || 'Otros', unidad: d.unidad, min, costo };
+    const o = { nombre: d.nombre.trim(), cat: ((d.cat === '+' ? d.catn : d.cat) || '').trim(), unidad: d.unidad, min, costo };
     if (!o.nombre) return toast('Escribe el nombre');
+    if (!o.cat) return toast('Elige la categoría');
     if (!(min >= 0 && costo >= 0 && stock >= 0)) return toast('Revisa los números');
     if (id) Object.assign(byId(id), o); else S.productos.push({ id: uid(), ...o, stock: r3(stock) });
     guardar();
@@ -689,6 +692,7 @@ document.addEventListener('input', e => {
   else if (e.target.dataset.cnt) setDraft(e.target.dataset.cnt, e.target.value);
 });
 document.addEventListener('change', async e => {
+  if (e.target.name === 'cat') $('#catn').hidden = e.target.value !== '+';
   if (e.target.id !== 'imp') return;
   try {
     const d = JSON.parse(await e.target.files[0].text());

@@ -80,11 +80,31 @@ def body(page, ctx, url):
     assert prod(page, 'Coca-Cola 3 L')['costo'] == 7000
     page.click('.fab')
     page.fill('[name=nombre]', 'Queso mozarella')
-    page.fill('[name=cat]', 'Complementos')
+    page.select_option('[name=cat]', 'Complementos')
     page.select_option('[name=unidad]', 'kg')
     page.fill('[name=stock]', '2,5')
     save_form(page)
     assert prod(page, 'Queso mozarella')['stock'] == 2.5
+
+    # la categoría se puede cambiar: a otra existente, de vuelta, y a una nueva
+    for cat, nueva in [('Salsas', None), ('Otros', None), ('+', 'Lácteos'), ('Complementos', None)]:
+        open_prod(page, 'Queso mozarella')
+        page.click('[data-act=editp]')
+        page.select_option('[name=cat]', cat)
+        assert page.locator('[name=catn]').is_visible() == bool(nueva)
+        if nueva:
+            page.fill('[name=catn]', nueva)
+            check_layout(page, 'categoria nueva')
+            shot(page, '13-categoria')
+        save_form(page)
+        assert prod(page, 'Queso mozarella')['cat'] == (nueva or cat)
+
+    # sin elegir categoría no se guarda
+    page.click('.fab')
+    page.fill('[name=nombre]', 'Sin categoría')
+    save_form(page)
+    assert prod(page, 'Sin categoría') is None
+    page.click('#sheet .x')
 
     # merma
     open_prod(page, 'Coca-Cola 400 ml')
