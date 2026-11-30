@@ -63,7 +63,7 @@ async function hashPin(pin, salt) {
 }
 
 // ---------- estado ----------
-const CATS = ['Bebidas', 'Carnes', 'Panes', 'Salsas', 'Complementos', 'Empaques', 'Otros'];
+const CATS = ['Bebidas', 'Carnes', 'Panes', 'Salsas', 'Salsas en tarro', 'Complementos', 'Empaques', 'Otros'];
 const UNIDADES = ['und', 'paq', 'bolsa', 'botella', 'tarro', 'caja', 'kg', 'lt'];
 const MOTIVOS = ['Vencido', 'Dañado', 'Error', 'Otro'];
 const TIPO = { ENTRADA: 'Entrada', SALIDA: 'Salida', MERMA: 'Merma', AJUSTE: 'Conteo' };
@@ -81,7 +81,7 @@ const SEED = [
   ['Carnes', 'paq', ['Salchicha x22', 'Salchicha suiza x8', 'Tocineta']],
   ['Salsas', 'bolsa', ['Salsa de tomate', 'Salsa mostaza', 'Salsa BBQ', 'Salsa showy', 'Salsa rosada', 'Salsa de maíz']],
   ['Salsas', 'botella', ['Miel']],
-  ['Salsas', 'tarro', ['Salsa tártara', 'Salsa de piña']],
+  ['Salsas en tarro', 'tarro', ['Salsa tártara', 'Salsa de piña']],
   ['Complementos', 'bolsa', ['Maíz dulce', 'Jalapeño']],
   ['Empaques', 'paq', ['Palillos', 'Servilletas', 'Porta hamburguesa', 'Porta perro', 'Caja de icopor C1', 'Caja de icopor C2', 'Caja de icopor C3']],
 ];

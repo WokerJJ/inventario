@@ -8,6 +8,7 @@ def body(page, ctx, url):
     shot(page, '01-vacio')
     page.click('#list [data-act=seed]')
     assert state(page, 'S.productos.length') == 36
+    assert state(page, "S.productos.filter(p => p.cat === 'Salsas en tarro').map(p => p.nombre).sort()") == ['Salsa de piña', 'Salsa tártara']
     page.evaluate('hideToast()')
     shot(page, '02-inventario')
     check_layout(page, 'inventario')
