@@ -144,6 +144,35 @@ def confirmar_antes_de_eliminar(page):  # BUG-006 / DIS-004
     assert ev(cuantos) == [1, 1]
 
 
+@caso
+def anular_entrada_restaura_costo(page):  # EVA-003
+    ev = page.evaluate
+    con_pan(page)  # costo 100
+    entrada = lambda k: ev("costo => FORM.mov({ cant: '5', costo }, { id: 'p1', t: 'ENTRADA' })", k)
+    anular = lambda i: ev("i => ACT.delm({ id: S.movs.at(i).id })", i)
+    costo = 'S.productos[0].costo'
+    entrada('200')
+    entrada('300')
+    anular(0)  # no es la última: el costo vigente no cambia
+    assert ev(costo) == 300
+    page.click('#undo')
+    anular(-1)
+    assert ev(costo) == 200
+    page.click('#undo')
+    assert ev(costo) == 300
+    anular(-1)
+    anular(-1)
+    assert ev(costo) == 100
+    entrada('200')
+    ev('S.productos[0].costo = 250')  # costo cambiado a mano después: se respeta
+    anular(-1)
+    assert ev(costo) == 250
+    entrada('400')
+    ev('delete S.movs[0].costoAntes')  # movimiento guardado antes de este cambio
+    anular(-1)
+    assert ev(costo) == 400
+
+
 # --- fin ---
 
 

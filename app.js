@@ -500,7 +500,10 @@ const ACT = {
   delm({ id }) {
     const m = S.movs.find(x => x.id === id), plan = planCorreccion(m, null);
     if (plan.error) return toast(plan.error);
+    const p = byId(m.pid), ultima = S.movs.filter(x => x.pid === m.pid && x.t === 'ENTRADA').at(-1) === m;
     undoable('Movimiento anulado', () => {
+      // Solo si el costo vigente es el que puso esta entrada (no uno escrito a mano después).
+      if (ultima && m.costoAntes !== undefined && p.costo === m.costo) p.costo = m.costoAntes;
       plan.aplicar(); S.movs = S.movs.filter(x => x !== m); S.caja = S.caja.filter(c => c.movId !== id);
     });
   },
@@ -595,8 +598,10 @@ const FORM = {
     undoable('Guardado', () => {
       const delta = t === 'AJUSTE' ? r3(c - p.stock) : t === 'ENTRADA' ? c : -c;
       p.stock = r3(p.stock + delta);
+      const costoAntes = p.costo;
       if (k > 0) p.costo = k;
       const m = { id: uid(), pid: id, t, c: delta, costo: p.costo, motivo: d.motivo || '', ts: Date.now() };
+      if (t === 'ENTRADA') m.costoAntes = costoAntes; // para devolverlo si se anula
       S.movs.push(m); delete S.draft[id];
       if (d.medio) S.caja.push({ id: uid(), ts: m.ts, tipo: 'out', medio: d.medio, monto: Math.round(c * m.costo), nota: `${p.nombre} × ${qty(c)}`, movId: m.id });
     });
