@@ -62,6 +62,69 @@ def dia_nuevo_no_usa_la_fecha_vieja(page):  # BUG-010
         assert page.inner_text(boton) == 'Cierre del día'
 
 
+def poner_fecha(page, f):
+    page.fill('#sheet [name=fecha]', f)
+    page.dispatch_event('#sheet [name=fecha]', 'change')
+
+
+def cierre(page, ef, f=None, turnos=''):
+    page.click('[data-act=cierre]')
+    if f:
+        poner_fecha(page, f)
+    page.fill('#sheet [name=ef]', ef)
+    page.fill('#sheet [name=turnos]', turnos)
+    save_form(page)
+
+
+REG = "S.caja.map(c => [dia(c.ts), c.monto]).sort()"
+
+
+@caso
+def cambiar_fecha_del_cierre(page):  # BUG-011 / EVA-007
+    ev = page.evaluate
+    tab(page, 'caja')
+    cierre(page, '100', '2026-11-08')
+    tab(page, 'inv')
+    tab(page, 'caja')  # de vuelta a hoy, 10
+    cierre(page, '500', turnos='50')
+    original = [['2026-11-08', 100], ['2026-11-10', 50], ['2026-11-10', 500]]
+    assert ev(REG) == original
+    borrar = '#sheet [data-act=delcierre]'
+    page.click('[data-act=cierre]')
+    assert corta(page, 10) in page.inner_text(borrar)
+    # destino libre: se conserva lo escrito y no se puede eliminar una fecha distinta a la que se ve
+    page.fill('#sheet [name=ef]', '700')
+    poner_fecha(page, '2026-11-09')
+    assert page.input_value('#sheet [name=ef]') == '700'
+    assert page.is_hidden(borrar)
+    poner_fecha(page, '2026-11-10')
+    assert page.is_visible(borrar)
+    poner_fecha(page, '2026-11-09')
+    # no confirmar: no cambia nada
+    textos = []
+    page.once('dialog', lambda d: (textos.append(d.message), d.dismiss()))
+    save_form(page)
+    assert textos and 'Mover' in textos[0] and corta(page, 10) in textos[0] and corta(page, 9) in textos[0], textos
+    assert ev(REG) == original and page.is_visible('#sheet form')
+    page.once('dialog', lambda d: d.accept())
+    save_form(page)
+    assert ev(REG) == [['2026-11-08', 100], ['2026-11-09', 50], ['2026-11-09', 700]]
+    page.click('#undo')
+    assert ev(REG) == original
+    # destino con cierre: se muestra el guardado y se avisa
+    page.click('[data-act=mover][data-d="1"]')
+    page.click('[data-act=cierre]')
+    page.fill('#sheet [name=ef]', '999')
+    poner_fecha(page, '2026-11-08')
+    assert page.input_value('#sheet [name=ef]') == '100'
+    assert 'ya tenía un cierre' in page.inner_text('#sheet')
+    assert page.get_attribute(borrar, 'data-v') == '2026-11-08' and corta(page, 8) in page.inner_text(borrar)
+    check_layout(page, 'cierre con aviso')
+    shot(page, '15-cierre-aviso')
+    save_form(page)  # sin diálogo: se edita ese mismo día
+    assert ev(REG) == original
+
+
 # --- fin ---
 
 

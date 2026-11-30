@@ -399,17 +399,18 @@ function empSheet(id) {
     <button class="danger wide" data-act="dele" data-id="${id}">Eliminar empleado</button>`, false);
 }
 
-function cierreSheet(f) {
+function cierreSheet(f, aviso) {
   const L = S.caja.filter(c => c.cierre && dia(c.ts) === f);
   const val = fn => { const c = L.find(fn); return c ? txt(c.monto) : ''; };
   const campo = (name, label, v, extra = '') => `<label>${label}<input name="${name}" inputmode="numeric" autocomplete="off" value="${v}" ${extra}></label>`;
-  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata antes de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre">
+  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata antes de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}">
+    ${aviso ? `<div class="warn" role="status"><span>${aviso}</span></div>` : ''}
     ${campo('ef', 'Efectivo contado', val(c => c.tipo === 'in' && c.medio === 'ef'), 'required')}
     ${campo('cons', 'Consignaciones (opcional)', val(c => c.tipo === 'in' && c.medio === 'cons'))}
     ${campo('turnos', 'Pago de turnos de hoy (total)', val(c => c.turnos))}
     <label>Fecha<input name="fecha" type="date" value="${f}" max="${dia(Date.now())}" required></label>
     <button class="pri">Guardar cierre</button></form>
-    ${L.length ? `<button class="danger wide" data-act="delcierre" data-v="${f}">Eliminar cierre</button>` : ''}`, !L.length);
+    ${L.length ? `<button class="danger wide" data-act="delcierre" data-v="${f}">Eliminar cierre del ${diaCorto(f)}</button>` : ''}`, !L.length);
 }
 
 function pagoSheet(tipo, c) {
@@ -704,15 +705,18 @@ const FORM = {
     if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
     guardar(); toast('Guardado');
   },
-  cierre(d) {
+  cierre(d, { orig }) {
     const ef = money(d.ef), cons = d.cons.trim() ? money(d.cons) : 0, turnos = d.turnos.trim() ? money(d.turnos) : 0;
     if (!(ef >= 0 && cons >= 0 && turnos >= 0)) return toast('Monto inválido');
     const ts = d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
     if (!ts || d.fecha > dia(Date.now())) return toast('Fecha inválida');
     periodo = d.fecha.slice(0, periodo.length || 10);
+    // Cambiar la fecha de un cierre guardado es moverlo: el día original queda sin cierre.
+    const mover = orig && orig !== d.fecha;
+    if (mover && !confirm(`¿Mover el cierre del ${diaCorto(orig)} al ${diaCorto(d.fecha)}?`)) return;
     // Un solo cierre por día: guardar de nuevo lo reemplaza.
-    undoable('Cierre guardado', () => {
-      S.caja = S.caja.filter(c => !(c.cierre && dia(c.ts) === d.fecha));
+    undoable(mover ? 'Cierre movido' : 'Cierre guardado', () => {
+      S.caja = S.caja.filter(c => !(c.cierre && [d.fecha, orig].includes(dia(c.ts))));
       const add = o => S.caja.push({ id: uid(), ts, cierre: true, ...o });
       add({ tipo: 'in', medio: 'ef', monto: ef, nota: 'Cierre del día' });
       if (cons) add({ tipo: 'in', medio: 'cons', monto: cons, nota: 'Cierre del día' });
@@ -761,7 +765,13 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', async e => {
   if (e.target.name === 'cat') $('#catn').hidden = e.target.value !== '+';
-  if (e.target.name === 'fecha' && e.target.form.dataset.form === 'cierre' && S.caja.some(c => c.cierre && dia(c.ts) === e.target.value)) cierreSheet(e.target.value);
+  if (e.target.name === 'fecha' && e.target.form.dataset.form === 'cierre') {
+    const f = e.target.value, { orig } = e.target.form.dataset;
+    if (f !== orig && S.caja.some(c => c.cierre && dia(c.ts) === f))
+      return cierreSheet(f, `El ${diaCorto(f)} ya tenía un cierre. Estos son sus datos guardados.`);
+    const borrar = $('#sheet [data-act=delcierre]'); // solo se ofrece eliminar la fecha que se está viendo
+    if (borrar) borrar.hidden = f !== orig;
+  }
   if (e.target.id !== 'imp') return;
   try {
     const d = JSON.parse(await e.target.files[0].text());
