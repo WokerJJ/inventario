@@ -646,7 +646,8 @@ document.addEventListener('change', async e => {
     const d = JSON.parse(await e.target.files[0].text());
     if (![d.productos, d.movs, d.emp, d.caja ?? []].every(Array.isArray)) throw 0;
     if (!confirm('¿Reemplazar todos los datos actuales con esta copia?')) return;
-    S = { ...EMPTY(), ...d }; S.since ||= Date.now(); await persist(); lock();
+    const { pin, fails, lockUntil } = S; // el PIN y sus bloqueos son de este teléfono, no de la copia
+    S = { ...EMPTY(), ...d, pin, fails, lockUntil }; S.since ||= Date.now(); await persist(); lock();
   } catch { toast('Archivo inválido'); }
 });
 document.addEventListener('visibilitychange', () => {
