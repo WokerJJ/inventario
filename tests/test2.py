@@ -74,7 +74,8 @@ def body(page, ctx, url):
     # --- nombres con HTML no se ejecutan ---
     page.click('.fab')
     page.fill('[name=nombre]', '<img src=x onerror="window.xss=1">')
-    page.fill('[name=cat]', '<b>x</b>')
+    page.select_option('[name=cat]', '+')
+    page.fill('[name=catn]', '<b>x</b>')
     save_form(page)
     page.wait_for_timeout(200)
     assert state(page, 'window.xss') is None

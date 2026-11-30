@@ -28,6 +28,8 @@ svg{width:24px;height:24px;flex:none}
 .tool{display:inline-flex;align-items:center;gap:6px;padding:0 12px;font-size:15px;color:var(--link)}
 input,select{width:100%;min-height:48px;font-size:17px;border-radius:14px;border:1px solid var(--field);background:var(--bg);padding:0 14px;margin:4px 0 12px;-webkit-appearance:none;appearance:none}
 /* 17px fijo: dentro de un label heredaba 14px y iOS hacía zoom al enfocar. */
+/* Sin la flecha, una lista se confunde con un campo para escribir. */
+select{padding-right:44px;background:var(--bg) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23adb5bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 6 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center/16px}
 input::placeholder{color:var(--mut);opacity:.8}
 input[type=date]{display:block;text-align:left;min-width:0}
 form>button{width:100%;margin-top:6px}
@@ -58,7 +60,7 @@ button.li{width:100%;min-height:48px;background:none;border:0;border-bottom:1px 
 .chip{position:relative}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:12px 0}
 .month{display:flex;align-items:center;justify-content:space-between}
-.month b{display:block}.month b::first-letter{text-transform:uppercase}.month button{min-width:56px;font-size:24px}
+.month b{display:block;flex:1;min-width:0;text-align:center;padding:0 8px}.month b::first-letter{text-transform:uppercase}.month button{min-width:56px;font-size:24px}
 
 /* conteo rápido */
 .cnt{display:flex;align-items:center;gap:6px;background:#2b3035cc;border-bottom:1px solid var(--hair);padding:8px 8px 8px 14px}

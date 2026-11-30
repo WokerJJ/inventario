@@ -8,6 +8,7 @@ def body(page, ctx, url):
     shot(page, '01-vacio')
     page.click('#list [data-act=seed]')
     assert state(page, 'S.productos.length') == 36
+    assert state(page, "S.productos.filter(p => p.cat === 'Salsas en tarro').map(p => p.nombre).sort()") == ['Salsa de piña', 'Salsa tártara']
     page.evaluate('hideToast()')
     shot(page, '02-inventario')
     check_layout(page, 'inventario')
@@ -80,11 +81,31 @@ def body(page, ctx, url):
     assert prod(page, 'Coca-Cola 3 L')['costo'] == 7000
     page.click('.fab')
     page.fill('[name=nombre]', 'Queso mozarella')
-    page.fill('[name=cat]', 'Complementos')
+    page.select_option('[name=cat]', 'Complementos')
     page.select_option('[name=unidad]', 'kg')
     page.fill('[name=stock]', '2,5')
     save_form(page)
     assert prod(page, 'Queso mozarella')['stock'] == 2.5
+
+    # la categoría se puede cambiar: a otra existente, de vuelta, y a una nueva
+    for cat, nueva in [('Salsas', None), ('Otros', None), ('+', 'Lácteos'), ('Complementos', None)]:
+        open_prod(page, 'Queso mozarella')
+        page.click('[data-act=editp]')
+        page.select_option('[name=cat]', cat)
+        assert page.locator('[name=catn]').is_visible() == bool(nueva)
+        if nueva:
+            page.fill('[name=catn]', nueva)
+            check_layout(page, 'categoria nueva')
+            shot(page, '13-categoria')
+        save_form(page)
+        assert prod(page, 'Queso mozarella')['cat'] == (nueva or cat)
+
+    # sin elegir categoría no se guarda
+    page.click('.fab')
+    page.fill('[name=nombre]', 'Sin categoría')
+    save_form(page)
+    assert prod(page, 'Sin categoría') is None
+    page.click('#sheet .x')
 
     # merma
     open_prod(page, 'Coca-Cola 400 ml')
@@ -95,17 +116,35 @@ def body(page, ctx, url):
 
     # caja
     tab(page, 'caja')
-    for tipo, monto, medio, nota in [('in', '1.500.000', 'Efectivo', 'Ventas del día'),
-                                     ('in', '420.000', 'Consignación', 'Domicilios'),
-                                     ('out', '380.000', 'Efectivo', 'Carnes')]:
-        page.click(f'[data-act=pago][data-v={tipo}]')
-        page.fill('[name=monto]', monto)
-        page.click(f'label.chip:has-text("{medio}")')
-        page.fill('[name=nota]', nota)
-        check_layout(page, 'pago')
-        save_form(page)
-    assert state(page, "total(S.caja,'in')") == 1920000
-    assert state(page, "total(S.caja,'out','ef')") == 380000
+    page.click('[data-act=cierre]')
+    page.fill('[name=ef]', '1.500.000')
+    page.fill('[name=cons]', '420.000')
+    page.fill('[name=turnos]', '200.000')
+    check_layout(page, 'cierre')
+    shot(page, '14-cierre')
+    save_form(page)
+    # guardar otra vez el mismo día reemplaza, no duplica
+    page.click('[data-act=cierre]')
+    assert (page.input_value('[name=ef]'), page.input_value('[name=turnos]')) == ('1500000', '200000')
+    save_form(page)
+    page.click('[data-act=pago][data-v=out]')
+    page.fill('[name=monto]', '380.000')
+    page.fill('[name=nota]', 'Carnes')
+    page.click('label.chip:has-text("De hoy, antes de contar")')
+    check_layout(page, 'gasto')
+    save_form(page)
+    # vendido = contado + lo pagado con la plata del día (los turnos no se suman)
+    assert state(page, "venta(S.caja)") == 2300000
+    assert state(page, "total(S.caja,'out')") == 610000
+    texto = page.inner_text('#app')
+    # ventas - gastos y turnos; ventas - insumos usados (5.000) - turnos
+    assert '1.690.000' in texto and '2.095.000' in texto, texto
+    page.click('[data-act=per][data-v=mes]')
+    assert '1.690.000' in page.inner_text('#app')
+    page.click('[data-act=per][data-v=dia]')
+    page.click('[data-act=mover][data-d="-1"]')
+    assert 'Falta el cierre' in page.inner_text('#app')
+    page.click('[data-act=mover][data-d="1"]')
     page.evaluate('hideToast()')
     check_layout(page, 'caja')
     shot(page, '07-caja')
@@ -123,7 +162,7 @@ def body(page, ctx, url):
             page.click(f'label.chip:has-text("{medio}")')
         save_form(page)
     assert state(page, 'S.emp[0].saldo') == 20000
-    assert state(page, "total(S.caja,'in')") == 1940000
+    assert state(page, "[total(S.caja,'in'), venta(S.caja), S.caja.length]") == [1940000, 2300000, 6]  # el abono ya va en el cierre
     shot(page, '08-equipo')
     check_layout(page, 'equipo')
 
@@ -155,12 +194,12 @@ def body(page, ctx, url):
     assert 'Queso mozarella;Complementos;kg;2,5;0;0;0;Sin mínimo' in text, text
     with page.expect_download() as d:
         page.click('[data-act=csvcaja]')
-    assert ';Ingreso;Efectivo;Ventas del día;1500000' in open(d.value.path(), encoding='utf-8-sig').read()
+    assert ';Ingreso;Efectivo;Cierre del día;1500000;' in open(d.value.path(), encoding='utf-8-sig').read()
     with page.expect_download() as d:
         page.click('[data-act=exp]')
     assert d.value.suggested_filename == 'inventario.json'
     data = json.load(open(d.value.path(), encoding='utf-8'))
-    assert data['lastBackup'] > 0 and len(data['caja']) == 5
+    assert data['lastBackup'] > 0 and len(data['caja']) == 6
 
 
 run(body)

@@ -12,7 +12,7 @@ def caso(f):
 
 def limpiar(page):
     page.evaluate("""() => { Object.assign(S, { productos: [], movs: [], emp: [], caja: [], draft: {} });
-        counting = false; q = ''; cat = ''; mes = ''; view = 'inv'; closeSheet(); hideToast(); persist(); render(); }""")
+        counting = false; q = ''; cat = ''; periodo = ''; view = 'inv'; closeSheet(); hideToast(); persist(); render(); }""")
 
 
 def con_pan(page, **extra):

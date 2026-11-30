@@ -51,6 +51,11 @@ const txt = n => String(r3(n)).replace('.', ','); // número → valor de un cam
 const fecha = ts => new Date(ts).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
 const dia = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }; // hora local, no UTC
 const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// Una categoría "nueva" que solo cambia mayúsculas, tildes o espacios es la que ya existe.
+const mismaCat = n => {
+  const clave = s => norm(s).replace(/\s/g, '');
+  return [...CATS, ...S.productos.map(p => p.cat)].find(c => clave(c) === clave(n)) || n.trim();
+};
 const uid = () => crypto.randomUUID();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const byId = id => S.productos.find(p => p.id === id) || S.emp.find(e => e.id === id);
@@ -63,11 +68,14 @@ async function hashPin(pin, salt) {
 }
 
 // ---------- estado ----------
-const CATS = ['Bebidas', 'Carnes', 'Panes', 'Salsas', 'Complementos', 'Empaques', 'Otros'];
+const CATS = ['Bebidas', 'Carnes', 'Panes', 'Salsas', 'Salsas en tarro', 'Complementos', 'Empaques', 'Otros'];
 const UNIDADES = ['und', 'paq', 'bolsa', 'botella', 'tarro', 'caja', 'kg', 'lt'];
 const MOTIVOS = ['Vencido', 'Dañado', 'Error', 'Otro'];
 const TIPO = { ENTRADA: 'Entrada', SALIDA: 'Salida', MERMA: 'Merma', AJUSTE: 'Conteo' };
 const MEDIO = { ef: 'Efectivo', cons: 'Consignación', nom: 'Descuento de nómina' };
+// De dónde sale un pago: solo lo tomado de la plata del día antes de contarla se suma de vuelta.
+const ORIGEN = [['efd', 'De hoy, antes de contar'], ['ef', 'Otro efectivo'], ['cons', 'Consignación']];
+const origen = v => v === 'efd' ? { medio: 'ef', delDia: true } : { medio: v, delDia: false };
 const TABS = [['inv', 'Inventario'], ['ped', 'Pedido'], ['caja', 'Caja'], ['eq', 'Equipo'], ['aj', 'Ajustes']];
 const SEMANA = 7 * 864e5;
 
@@ -81,13 +89,13 @@ const SEED = [
   ['Carnes', 'paq', ['Salchicha x22', 'Salchicha suiza x8', 'Tocineta']],
   ['Salsas', 'bolsa', ['Salsa de tomate', 'Salsa mostaza', 'Salsa BBQ', 'Salsa showy', 'Salsa rosada', 'Salsa de maíz']],
   ['Salsas', 'botella', ['Miel']],
-  ['Salsas', 'tarro', ['Salsa tártara', 'Salsa de piña']],
+  ['Salsas en tarro', 'tarro', ['Salsa tártara', 'Salsa de piña']],
   ['Complementos', 'bolsa', ['Maíz dulce', 'Jalapeño']],
   ['Empaques', 'paq', ['Palillos', 'Servilletas', 'Porta hamburguesa', 'Porta perro', 'Caja de icopor C1', 'Caja de icopor C2', 'Caja de icopor C3']],
 ];
 
 const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0 });
-let S, view = 'inv', q = '', cat = '', counting = false, mes = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
+let S, view = 'inv', q = '', cat = '', counting = false, periodo = '', hoyVisto = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
 
 const low = p => p.min > 0 && p.stock <= p.min;
 const sug = p => Math.max(0, r3(p.min * 2 - p.stock));
@@ -212,23 +220,63 @@ function pedView() {
     + `<p class="meta">Costo estimado: ${cop(total)}</p><button class="pri wide" data-act="share">Compartir lista</button>`;
 }
 
-const delMes = ym => S.caja.filter(c => dia(c.ts).startsWith(ym));
+// Si cambió el día (la app quedó abierta), la fecha que se estaba mirando ya no vale: se vuelve a hoy.
+function alDia() {
+  const hoy = dia(Date.now());
+  if (hoy === hoyVisto) return false;
+  hoyVisto = hoy; periodo = '';
+  return true;
+}
+const diaCorto = d => fecha(new Date(d + 'T12:00')); // para 'AAAA-MM-DD'
+
+const enPeriodo = pre => S.caja.filter(c => dia(c.ts).startsWith(pre));
 const total = (L, tipo, medio) => suma(L.filter(c => c.tipo === tipo && (!medio || c.medio === medio)), c => c.monto);
-const mesNombre = ym => new Date(ym + '-15T12:00').toLocaleDateString('es-CO', { month: 'long', year: 'numeric' });
+/* El jefe no anota cada venta: cuenta la plata al cierre. Ahí ya van domicilios y abonos
+   (por eso el abono no se suma otra vez) y ya faltan los pagos hechos con ella (se suman de vuelta).
+   Los turnos se pagan después de contar, así que no se suman. */
+const venta = (L, medio) => suma(L.filter(c => (!medio || c.medio === medio) && (c.tipo === 'in' ? !c.abonoId : c.delDia)), c => c.monto);
+// Lo que se consumió según el inventario: salidas, merma y faltantes encontrados al contar.
+// Los conteos de un producto en un mismo día se netean: un número mal digitado y vuelto a contar no es consumo.
+function consumos(L) {
+  const otros = [], conteos = new Map();
+  for (const m of L) {
+    if (m.t !== 'AJUSTE') { otros.push(m); continue; }
+    const k = m.pid + dia(m.ts);
+    conteos.set(k, { ...m, c: r3(m.c + (conteos.get(k)?.c || 0)) });
+  }
+  return [...otros, ...conteos.values()].filter(m => m.c < 0);
+}
+const usado = pre => consumos(S.movs.filter(m => m.t !== 'ENTRADA' && dia(m.ts).startsWith(pre)));
+const costoDe = m => m.costo || byId(m.pid)?.costo || 0;
+const titulo = p => new Date((p.length > 7 ? p : p + '-15') + 'T12:00')
+  .toLocaleDateString('es-CO', p.length > 7 ? { weekday: 'long', day: 'numeric', month: 'long' } : { month: 'long', year: 'numeric' });
 
 function cajaView() {
-  mes ||= dia(Date.now()).slice(0, 7);
-  const L = delMes(mes).sort((a, b) => b.ts - a.ts), bal = total(L, 'in') - total(L, 'out');
-  const caja = (tipo, n) => `<div><small>${n}</small><b class="${tipo === 'in' ? 'pos' : 'neg'}">${cop(total(L, tipo))}</b>
-    <small>Efectivo ${cop(total(L, tipo, 'ef'))}</small><small>Consig. ${cop(total(L, tipo, 'cons'))}</small></div>`;
-  return `<div class="month"><button data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button><b>${mesNombre(mes)}</b>
-    <button data-act="mes" data-d="1" aria-label="Mes siguiente">›</button></div>
-    <div class="sum">${caja('in', 'Entró')}${caja('out', 'Salió')}</div>
-    <div class="sum"><div><small>Balance del mes</small><b class="${bal < 0 ? 'neg' : 'pos'}">${cop(bal)}</b></div></div>
-    <div class="grid"><button class="pri" data-act="pago" data-v="in">＋ Ingreso</button><button data-act="pago" data-v="out">− Gasto</button></div>
+  alDia(); periodo ||= hoyVisto;
+  const porDia = periodo.length > 7, L = enPeriodo(periodo).sort((a, b) => b.ts - a.ts), U = usado(periodo);
+  const cerrado = L.some(c => c.cierre);
+  // Los botones dicen la fecha cuando no es hoy. Un día futuro no se puede cerrar: el cierre es el de hoy.
+  const otro = porDia && periodo !== hoyVisto ? 'del ' + diaCorto(periodo) : '';
+  const ventas = venta(L), gastos = total(L, 'out'), insumos = suma(U, m => -m.c * costoDe(m));
+  const turnos = suma(L.filter(c => c.turnos), c => c.monto);
+  const sinCosto = new Set(U.filter(m => !costoDe(m)).map(m => m.pid)).size;
+  const caja = (n, cls, t, ef, cons) => `<div><small>${n}</small><b class="${cls}">${cop(t)}</b>
+    <small>Efectivo ${cop(ef)}</small><small>Consig. ${cop(cons)}</small></div>`;
+  const gana = (n, v, nota) => `<div class="sum"><div><small>${n}</small><b class="${v < 0 ? 'neg' : 'pos'}">${cop(v)}</b><small>${nota}</small></div></div>`;
+  const modo = (v, n, on) => `<button class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-act="per" data-v="${v}">${n}</button>`;
+  return `<div class="chips">${modo('dia', 'Por día', porDia)}${modo('mes', 'Por mes', !porDia)}</div>
+    <div class="month"><button data-act="mover" data-d="-1" aria-label="Anterior">‹</button><b>${titulo(periodo)}</b>
+    <button data-act="mover" data-d="1" aria-label="Siguiente">›</button></div>
+    <button class="pri wide" data-act="cierre">${porDia && cerrado ? 'Editar cierre' : 'Cierre'} ${otro && periodo < hoyVisto ? otro : 'del día'}</button>
+    <button class="wide" data-act="pago" data-v="out">− Anotar gasto ${otro}</button>
+    <div class="sum">${caja('Vendido', 'pos', ventas, venta(L, 'ef'), venta(L, 'cons'))}${caja('Gastos', 'neg', gastos, total(L, 'out', 'ef'), total(L, 'out', 'cons'))}</div>
+    ${porDia && !cerrado ? '<p class="meta">Falta el cierre de este día: las ganancias aún no están completas.</p>' : ''}
+    ${gana('Ganancia con gastos', ventas - gastos, 'Vendido menos gastos y turnos.')}
+    ${gana('Ganancia sobre lo usado', ventas - insumos - turnos, `Vendido menos insumos usados (${cop(insumos)}) y turnos (${cop(turnos)}). Los insumos se descuentan el día en que se anotan o se cuentan. No resta servicios ni arriendo.${porDia && !U.length ? ' No hay consumo registrado este día: no se está restando ningún insumo.' : ''}${sinCosto ? ` Falta el costo de ${sinCosto} producto(s).` : ''}`)}
     ${L.map(c => `<button class="row" data-act="editc" data-id="${c.id}"><span class="nm">${esc(c.nota || (c.tipo === 'in' ? 'Ingreso' : 'Gasto'))}
-      <small>${fecha(c.ts)} · ${MEDIO[c.medio]}</small></span><span class="qt ${c.tipo === 'in' ? 'pos' : 'neg'}">${c.tipo === 'in' ? '+' : '−'}${cop(c.monto)}</span></button>`).join('')
-    || '<div class="empty">Sin pagos este mes</div>'}`;
+      <small>${fecha(c.ts)} · ${c.delDia ? 'Efectivo, antes de contar' : MEDIO[c.medio]}${c.abonoId ? ' · va en el cierre' : ''}</small></span>
+      <span class="qt ${c.tipo === 'out' ? 'neg' : c.abonoId ? '' : 'pos'}">${c.tipo === 'in' ? '' : '−'}${cop(c.monto)}</span></button>`).join('')
+    || '<div class="empty">Sin registros</div>'}`;
 }
 
 function eqView() {
@@ -305,7 +353,7 @@ function movSheet(id, t) {
   openSheet(`<h2>${TIPO[t]} · ${esc(p.nombre)}</h2><form data-form="mov" data-id="${id}" data-t="${t}">
     <label>${t === 'AJUSTE' ? 'Cantidad contada' : 'Cantidad'} (${esc(p.unidad)})<input name="cant" inputmode="decimal" autocomplete="off" required></label>
     ${t === 'ENTRADA' ? `<label>Costo por ${esc(p.unidad)} (opcional)<input name="costo" inputmode="numeric" value="${p.costo ? txt(p.costo) : ''}"></label>
-      <label>¿Anotar el pago en Caja?</label>${radios('medio', [['', 'No'], ['ef', 'Efectivo'], ['cons', 'Consignación']], '')}` : ''}
+      <label>¿Anotar el pago en Caja?</label>${radios('medio', [['', 'No'], ...ORIGEN], '')}` : ''}
     ${t === 'MERMA' ? radios('motivo', MOTIVOS.map(m => [m, m]), MOTIVOS[0]) : ''}
     <button class="pri">Guardar</button></form>`);
 }
@@ -314,6 +362,14 @@ function movSheet(id, t) {
 function despues(m) {
   const L = S.movs.filter(x => x.pid === m.pid), sig = L.slice(L.indexOf(m) + 1);
   return { sig, stock: r3(byId(m.pid).stock - suma(sig, x => x.c)) };
+}
+
+// Lo movido después de una entrada, hasta la siguiente, heredó su costo: si ese costo cambia, cambia también.
+function reheredar(m, nuevo) {
+  for (const x of despues(m).sig) {
+    if (x.t === 'ENTRADA') { if (x.costoAntes === m.costo) x.costoAntes = nuevo; return; }
+    if (x.costo === m.costo) x.costo = nuevo;
+  }
 }
 
 function editMovSheet(mid) {
@@ -346,8 +402,10 @@ function planCorreccion(m, valor) {
 function prodForm(p) {
   openSheet(`<h2>${p ? 'Editar' : 'Nuevo'} producto</h2><form data-form="prod" data-id="${p?.id || ''}">
     <label>Nombre<input name="nombre" required value="${esc(p?.nombre)}"></label>
-    <label>Categoría<input name="cat" list="cats" required value="${esc(p?.cat)}"></label>
-    <datalist id="cats">${[...new Set([...CATS, ...S.productos.map(x => x.cat)])].map(c => `<option>${esc(c)}</option>`).join('')}</datalist>
+    <label>Categoría<select name="cat">${p ? '' : '<option value="" disabled selected>Elige una…</option>'}
+      ${[...new Set([...CATS, ...S.productos.map(x => x.cat)])].map(c => `<option value="${esc(c)}" ${p?.cat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      <option value="+">＋ Nueva categoría…</option></select></label>
+    <label id="catn" hidden>Nombre de la categoría<input name="catn" autocomplete="off"></label>
     <label>Unidad<select name="unidad">${[...new Set([...UNIDADES, ...(p ? [p.unidad] : [])])].map(u => `<option ${p?.unidad === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></label>
     ${p ? '' : '<label>Stock inicial<input name="stock" inputmode="decimal" placeholder="0"></label>'}
     <label>Mínimo (avisa al llegar a esta cantidad)<input name="min" inputmode="decimal" value="${p?.min ? txt(p.min) : ''}" placeholder="0"></label>
@@ -364,20 +422,36 @@ function empSheet(id) {
     <button class="danger wide" data-act="dele" data-id="${id}">Eliminar empleado</button>`, false);
 }
 
+function cierreSheet(f, aviso) {
+  const L = S.caja.filter(c => c.cierre && dia(c.ts) === f);
+  const val = fn => { const c = L.find(fn); return c ? txt(c.monto) : ''; };
+  const campo = (name, label, v, extra = '') => `<label>${label}<input name="${name}" inputmode="numeric" autocomplete="off" value="${v}" ${extra}></label>`;
+  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata antes de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}">
+    ${aviso ? `<div class="warn" role="status"><span>${aviso}</span></div>` : ''}
+    ${campo('ef', 'Efectivo contado', val(c => c.tipo === 'in' && c.medio === 'ef'), 'required')}
+    ${campo('cons', 'Consignaciones (opcional)', val(c => c.tipo === 'in' && c.medio === 'cons'))}
+    ${campo('turnos', 'Pago de turnos de hoy (total)', val(c => c.turnos))}
+    <label>Fecha<input name="fecha" type="date" value="${f}" max="${dia(Date.now())}" required></label>
+    <button class="pri">Guardar cierre</button></form>
+    ${L.length ? `<button class="danger wide" data-act="delcierre" data-v="${f}">Eliminar cierre del ${diaCorto(f)}</button>` : ''}`, !L.length);
+}
+
 function pagoSheet(tipo, c) {
-  const sugeridas = tipo === 'in' ? ['Ventas del día', 'Domicilios'] : ['Pan', 'Carnes', 'Gaseosas', 'Salsas', 'Empaques', 'Servicios', 'Sueldos', 'Arriendo'];
+  const sugeridas = tipo === 'in' ? ['Ventas del día'] : ['Pan', 'Carnes', 'Gaseosas', 'Salsas', 'Empaques', 'Servicios', 'Arriendo'];
+  const fechaIni = c?.ts || (periodo.length > 7 ? new Date(periodo + 'T12:00').getTime() : Date.now());
   openSheet(`<h2>${c ? 'Editar' : 'Nuevo'} ${tipo === 'in' ? 'ingreso' : 'gasto'}</h2><form data-form="pago" data-id="${c?.id || ''}" data-tipo="${tipo}">
     <label>Monto (COP)<input name="monto" inputmode="numeric" autocomplete="off" value="${c ? txt(c.monto) : ''}" required></label>
-    ${radios('medio', [['ef', 'Efectivo'], ['cons', 'Consignación']], c?.medio || 'ef')}
+    ${tipo === 'in' ? radios('medio', [['ef', 'Efectivo'], ['cons', 'Consignación']], c?.medio || 'ef')
+      : `<label>¿Con qué se pagó?</label>${radios('medio', ORIGEN, c && (c.delDia ? 'efd' : c.medio))}`}
     <label>Concepto<input name="nota" list="notas" value="${esc(c?.nota)}" placeholder="${sugeridas[0]}"></label>
     <datalist id="notas">${sugeridas.map(n => `<option>${n}</option>`).join('')}</datalist>
-    <label>Fecha<input name="fecha" type="date" value="${dia(c?.ts || Date.now())}" required></label>
+    <label>Fecha<input name="fecha" type="date" value="${dia(fechaIni)}" required></label>
     <button class="pri">Guardar</button></form>
     ${c ? `<button class="danger wide" data-act="delc" data-id="${c.id}">Eliminar</button>` : ''}`, !c);
 }
 
 // ---------- gráficas ----------
-const GRAF = [['valor', 'Valor por categoría'], ['meses', 'Entró vs salió'], ['medio', 'Efectivo vs consig.'], ['consumo', 'Más consumido'], ['merma', 'Merma']];
+const GRAF = [['valor', 'Valor por categoría'], ['meses', 'Ventas vs gastos'], ['medio', 'Efectivo vs consig.'], ['consumo', 'Más consumido'], ['merma', 'Merma']];
 
 function barras(datos, vacio) {
   const L = datos.filter(d => d[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 8), max = L[0]?.[1];
@@ -391,29 +465,28 @@ const CHART = {
   valor: () => '<p class="meta">Plata invertida en lo que hay hoy.</p>'
     + barras(sumarPor(S.productos, p => p.cat, p => p.stock * p.costo), 'Pon el costo a los productos para ver esta gráfica.'),
   meses() {
-    const M = [...Array(6)].map((_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + i); const L = delMes(dia(d).slice(0, 7));
-      return { n: d.toLocaleDateString('es-CO', { month: 'short' }).replace('.', ''), in: total(L, 'in'), out: total(L, 'out') }; });
+    const M = [...Array(6)].map((_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 5 + i); const L = enPeriodo(dia(d).slice(0, 7));
+      return { n: d.toLocaleDateString('es-CO', { month: 'short' }).replace('.', ''), in: venta(L), out: total(L, 'out') }; });
     const max = Math.max(...M.flatMap(m => [m.in, m.out]));
-    if (!max) return '<div class="empty">Aún no hay pagos en Caja.</div>';
-    return leyenda([['s1', 'Entró'], ['s2', 'Salió']])
+    if (!max) return '<div class="empty">Aún no hay cierres ni gastos en Caja.</div>';
+    return leyenda([['s1', 'Vendido'], ['s2', 'Gastos']])
       + `<div class="cols" aria-hidden="true">${M.map(m => `<div><span><i class="s1" style="height:${m.in / max * 100}%"></i><i class="s2" style="height:${m.out / max * 100}%"></i></span><small>${m.n}</small></div>`).join('')}</div>
-      <table><tr><th>Mes</th><th>Entró</th><th>Salió</th></tr>${M.filter(m => m.in || m.out).map(m => `<tr><td>${m.n}</td><td>${cop(m.in)}</td><td>${cop(m.out)}</td></tr>`).join('')}</table>`;
+      <table><tr><th>Mes</th><th>Vendido</th><th>Gastos</th></tr>${M.filter(m => m.in || m.out).map(m => `<tr><td>${m.n}</td><td>${cop(m.in)}</td><td>${cop(m.out)}</td></tr>`).join('')}</table>`;
   },
   medio() {
-    const L = delMes(dia(Date.now()).slice(0, 7));
-    const dona = (tipo, n) => {
-      const ef = total(L, tipo, 'ef'), cons = total(L, tipo, 'cons');
+    const L = enPeriodo(dia(Date.now()).slice(0, 7));
+    const dona = (n, ef, cons) => {
       if (!ef && !cons) return `<h3>${n} este mes</h3><p class="meta">Sin pagos</p>`;
       const p = ef / (ef + cons) * 100;
       return `<h3>${n} este mes</h3><div class="donut-row"><div class="donut" style="--p:${p}%" role="img" aria-label="Efectivo ${Math.round(p)}%"><b>${Math.round(p)}%<small>efectivo</small></b></div>
         ${leyenda([['s1', 'Efectivo', ef], ['s2', 'Consignación', cons]])}</div>`;
     };
-    return dona('in', 'Entró') + dona('out', 'Salió');
+    return dona('Vendido', venta(L, 'ef'), venta(L, 'cons')) + dona('Gastos', total(L, 'out', 'ef'), total(L, 'out', 'cons'));
   },
   consumo() {
     const desde = Date.now() - 30 * 864e5;
     // Salidas y faltantes encontrados al contar: así sirve aunque solo se hagan conteos.
-    const L = S.movs.filter(m => m.ts >= desde && m.c < 0 && (m.t === 'SALIDA' || m.t === 'AJUSTE'));
+    const L = consumos(S.movs.filter(m => m.ts >= desde && (m.t === 'SALIDA' || m.t === 'AJUSTE')));
     return '<p class="meta">Últimos 30 días, en pesos (salidas y faltantes al contar).</p>'
       + barras(sumarPor(L, m => byId(m.pid)?.nombre || '—', m => -m.c * m.costo), 'Sin consumo registrado (o los productos no tienen costo).');
   },
@@ -448,8 +521,8 @@ const csv = rows => '﻿' + rows.map(r => r.map(v => {
 
 const csvInv = () => csv([['Producto', 'Categoría', 'Unidad', 'Stock', 'Mínimo', 'Costo', 'Valor', 'Estado'],
   ...[...S.productos].sort(porCat).map(p => [p.nombre, p.cat, p.unidad, p.stock, p.min, p.costo, r3(p.stock * p.costo), stTxt[st(p)]])]);
-const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto'],
-  ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto])]);
+const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto', 'Pagado antes de contar', 'Cuenta como vendido'],
+  ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto, c.tipo === 'out' ? (c.delDia ? 'Sí' : 'No') : '', venta([c])])]);
 
 // ---------- abonos ligados a Caja ----------
 // Si el pago de Caja viene de un abono, refleja el cambio (o su eliminación: null) en la deuda del empleado.
@@ -484,7 +557,7 @@ const ACT = {
     }
     pinBuf = ''; persist(); render();
   },
-  tab({ v }) { view = v; q = ''; cat = ''; mes = ''; render(); scrollTo(0, 0); },
+  tab({ v }) { view = v; q = ''; cat = ''; periodo = ''; render(); scrollTo(0, 0); },
   cat({ v }) { cat = v; render(); },
   close: closeSheet,
   newp() { prodForm(); },
@@ -505,6 +578,7 @@ const ACT = {
     undoable('Movimiento anulado', () => {
       // Solo si el costo vigente es el que puso esta entrada (no uno escrito a mano después).
       if (ultima && m.costoAntes !== undefined && p.costo === m.costo) p.costo = m.costoAntes;
+      if (m.t === 'ENTRADA' && m.costoAntes !== undefined) reheredar(m, m.costoAntes);
       plan.aplicar(); S.movs = S.movs.filter(x => x !== m); S.caja = S.caja.filter(c => c.movId !== id);
     });
   },
@@ -546,11 +620,16 @@ const ACT = {
   },
   charts() { chartSheet(view === 'caja' ? 'meses' : 'valor'); },
   chart({ v }) { chartSheet(v); },
-  mes({ d }) {
-    const x = new Date(mes + '-15T12:00'); x.setMonth(x.getMonth() + Number(d)); mes = dia(x).slice(0, 7); render();
+  per({ v }) { periodo = v === 'dia' ? dia(Date.now()) : periodo.slice(0, 7); render(); },
+  mover({ d }) {
+    const porDia = periodo.length > 7, x = new Date((porDia ? periodo : periodo + '-15') + 'T12:00');
+    if (porDia) x.setDate(x.getDate() + Number(d)); else x.setMonth(x.getMonth() + Number(d));
+    periodo = dia(x).slice(0, periodo.length); render();
   },
-  pago({ v }) { pagoSheet(v); },
-  editc({ id }) { const c = S.caja.find(x => x.id === id); pagoSheet(c.tipo, c); },
+  cierre() { if (alDia()) render(); cierreSheet(periodo.length > 7 && periodo <= dia(Date.now()) ? periodo : dia(Date.now())); },
+  delcierre({ v }) { undoable('Cierre eliminado', () => { S.caja = S.caja.filter(c => !(c.cierre && dia(c.ts) === v)); }); },
+  pago({ v }) { if (alDia()) render(); pagoSheet(v); },
+  editc({ id }) { const c = S.caja.find(x => x.id === id); c.cierre ? cierreSheet(dia(c.ts)) : pagoSheet(c.tipo, c); },
   delc({ id }) {
     undoable('Pago eliminado', () => { ajustarAbono(S.caja.find(c => c.id === id), null); S.caja = S.caja.filter(c => c.id !== id); });
   },
@@ -604,7 +683,7 @@ const FORM = {
       const m = { id: uid(), pid: id, t, c: delta, costo: p.costo, motivo: d.motivo || '', ts: Date.now() };
       if (t === 'ENTRADA') m.costoAntes = costoAntes; // para devolverlo si se anula
       S.movs.push(m); delete S.draft[id];
-      if (d.medio) S.caja.push({ id: uid(), ts: m.ts, tipo: 'out', medio: d.medio, monto: Math.round(c * m.costo), nota: `${p.nombre} × ${qty(c)}`, movId: m.id });
+      if (d.medio) S.caja.push({ id: uid(), ts: m.ts, tipo: 'out', ...origen(d.medio), monto: Math.round(c * m.costo), nota: `${p.nombre} × ${qty(c)}`, movId: m.id });
     });
   },
   editm(d, { id }) {
@@ -621,6 +700,7 @@ const FORM = {
       plan.aplicar();
       if (m.t === 'MERMA') m.motivo = d.motivo || m.motivo;
       if (m.t === 'ENTRADA') {
+        if (k > 0) reheredar(m, k);
         m.costo = k;
         if (S.movs.filter(x => x.pid === p.id && x.t === 'ENTRADA').at(-1) === m && k > 0) p.costo = k;
         if (cambia && !aMano) { pago.monto = Math.round(v * k); pago.nota = `${p.nombre} × ${qty(v)}`; }
@@ -630,8 +710,9 @@ const FORM = {
   },
   prod(d, { id }) {
     const min = d.min.trim() ? num(d.min) : 0, costo = d.costo.trim() ? money(d.costo) : 0, stock = d.stock?.trim() ? num(d.stock) : 0;
-    const o = { nombre: d.nombre.trim(), cat: d.cat.trim() || 'Otros', unidad: d.unidad, min, costo };
+    const o = { nombre: d.nombre.trim(), cat: d.cat === '+' ? mismaCat(d.catn || '') : (d.cat || '').trim(), unidad: d.unidad, min, costo };
     if (!o.nombre) return toast('Escribe el nombre');
+    if (!o.cat) return toast('Elige la categoría');
     if (!(min >= 0 && costo >= 0 && stock >= 0)) return toast('Revisa los números');
     if (id) Object.assign(byId(id), o); else S.productos.push({ id: uid(), ...o, stock: r3(stock) });
     guardar();
@@ -639,14 +720,34 @@ const FORM = {
   pago(d, { id, tipo }) {
     const monto = money(d.monto);
     if (!(monto > 0)) return toast('Monto inválido');
+    if (!d.medio) return toast('Elige con qué se pagó');
     const viejo = S.caja.find(c => c.id === id);
     const ts = viejo && dia(viejo.ts) === d.fecha ? viejo.ts : d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
     if (!ts) return toast('Fecha inválida');
-    const o = { ts, tipo: viejo?.abonoId ? 'in' : tipo, medio: d.medio, monto, nota: d.nota.trim() };
-    mes = dia(ts).slice(0, 7);
+    const t = viejo?.abonoId ? 'in' : tipo;
+    const o = { ts, tipo: t, ...(t === 'out' ? origen(d.medio) : { medio: d.medio }), monto, nota: d.nota.trim() };
+    periodo = dia(ts).slice(0, periodo.length || 10);
     if (viejo?.abonoId) return undoable('Guardado', () => { ajustarAbono(viejo, o); Object.assign(viejo, o); });
     if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
     guardar(); toast('Guardado');
+  },
+  cierre(d, { orig }) {
+    const ef = money(d.ef), cons = d.cons.trim() ? money(d.cons) : 0, turnos = d.turnos.trim() ? money(d.turnos) : 0;
+    if (!(ef >= 0 && cons >= 0 && turnos >= 0)) return toast('Monto inválido');
+    const ts = d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
+    if (!ts || d.fecha > dia(Date.now())) return toast('Fecha inválida');
+    periodo = d.fecha.slice(0, periodo.length || 10);
+    // Cambiar la fecha de un cierre guardado es moverlo: el día original queda sin cierre.
+    const mover = orig && orig !== d.fecha;
+    if (mover && !confirm(`¿Mover el cierre del ${diaCorto(orig)} al ${diaCorto(d.fecha)}?`)) return;
+    // Un solo cierre por día: guardar de nuevo lo reemplaza.
+    undoable(mover ? 'Cierre movido' : 'Cierre guardado', () => {
+      S.caja = S.caja.filter(c => !(c.cierre && [d.fecha, orig].includes(dia(c.ts))));
+      const add = o => S.caja.push({ id: uid(), ts, cierre: true, ...o });
+      add({ tipo: 'in', medio: 'ef', monto: ef, nota: 'Cierre del día' });
+      if (cons) add({ tipo: 'in', medio: 'cons', monto: cons, nota: 'Cierre del día' });
+      if (turnos) add({ tipo: 'out', medio: 'ef', delDia: false, turnos: true, monto: turnos, nota: 'Turnos del día' });
+    });
   },
   emp(d) {
     if (!d.nombre.trim()) return;
@@ -673,7 +774,7 @@ const FORM = {
 };
 
 // ---------- eventos ----------
-function lock() { locked = true; pinBuf = ''; closeSheet(); hideToast(); render(); }
+function lock() { locked = true; pinBuf = ''; periodo = ''; closeSheet(); hideToast(); render(); }
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
@@ -689,6 +790,14 @@ document.addEventListener('input', e => {
   else if (e.target.dataset.cnt) setDraft(e.target.dataset.cnt, e.target.value);
 });
 document.addEventListener('change', async e => {
+  if (e.target.name === 'cat') $('#catn').hidden = e.target.value !== '+';
+  if (e.target.name === 'fecha' && e.target.form.dataset.form === 'cierre') {
+    const f = e.target.value, { orig } = e.target.form.dataset;
+    if (f !== orig && S.caja.some(c => c.cierre && dia(c.ts) === f))
+      return cierreSheet(f, `El ${diaCorto(f)} ya tenía un cierre. Estos son sus datos guardados.`);
+    const borrar = $('#sheet [data-act=delcierre]'); // solo se ofrece eliminar la fecha que se está viendo
+    if (borrar) borrar.hidden = f !== orig;
+  }
   if (e.target.id !== 'imp') return;
   try {
     const d = JSON.parse(await e.target.files[0].text());
