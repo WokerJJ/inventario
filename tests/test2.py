@@ -81,6 +81,7 @@ def body(page, ctx, url):
 
     # --- eliminar producto y deshacer ---
     open_prod(page, 'Pan')
+    page.once('dialog', lambda dlg: dlg.accept())
     page.click('[data-act=delp]')
     assert prod(page, 'Pan') is None and state(page, 'S.movs.length') == 0
     page.click('#undo')

@@ -118,6 +118,32 @@ def corregir_entrada_respeta_pago_manual(page):  # BUG-004 / EVA-002
     assert ev(pago) == [1100, 'con descuento']
 
 
+@caso
+def confirmar_antes_de_eliminar(page):  # BUG-006 / DIS-004
+    ev = page.evaluate
+    con_pan(page)
+    ev("S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] }, { id: 'e2', nombre: 'Beto', saldo: 0, h: [] })")
+
+    def eliminar(act, id, aceptar):
+        textos = []
+        page.once('dialog', lambda d: (textos.append(d.message), d.accept() if aceptar else d.dismiss()))
+        ev("([act, id]) => ACT[act]({ id })", [act, id])
+        assert len(textos) == 1, textos
+        return textos[0]
+
+    cuantos = '[S.productos.length, S.emp.length]'
+    assert 'Pan' in eliminar('delp', 'p1', False)
+    m = eliminar('dele', 'e1', False)
+    assert 'Ana' in m and '50.000' in m, m
+    assert ev(cuantos) == [1, 2]
+    m = eliminar('dele', 'e2', True)
+    assert 'Beto' in m and 'debe' not in m, m
+    eliminar('delp', 'p1', True)
+    assert ev(cuantos) == [0, 1]
+    page.click('#undo')  # el deshacer se mantiene
+    assert ev(cuantos) == [1, 1]
+
+
 # --- fin ---
 
 

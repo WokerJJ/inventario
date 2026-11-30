@@ -491,6 +491,7 @@ const ACT = {
   mov({ id, t }) { movSheet(id, t); },
   editp({ id }) { prodForm(byId(id)); },
   delp({ id }) {
+    if (!confirm(`¿Eliminar el producto "${byId(id).nombre}" y sus movimientos?`)) return;
     undoable('Producto eliminado', () => {
       S.productos = S.productos.filter(x => x.id !== id); S.movs = S.movs.filter(m => m.pid !== id); delete S.draft[id];
     });
@@ -558,7 +559,11 @@ const ACT = {
       ${s === 'ab' ? radios('medio', Object.entries(MEDIO), 'ef') : ''}
       <label>Nota (opcional)<input name="nota"></label><button class="pri">Guardar</button></form>`);
   },
-  dele({ id }) { undoable('Empleado eliminado', () => { S.emp = S.emp.filter(x => x.id !== id); }); },
+  dele({ id }) {
+    const e = byId(id);
+    if (!confirm(`¿Eliminar a ${e.nombre}?` + (e.saldo > 0 ? ` Todavía debe ${cop(e.saldo)}.` : ''))) return;
+    undoable('Empleado eliminado', () => { S.emp = S.emp.filter(x => x.id !== id); });
+  },
   chpin() {
     openSheet(`<h2>Cambiar PIN</h2><form data-form="chpin">
       <label>PIN actual<input name="a" type="password" inputmode="numeric" maxlength="6" required></label>
