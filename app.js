@@ -51,6 +51,11 @@ const txt = n => String(r3(n)).replace('.', ','); // número → valor de un cam
 const fecha = ts => new Date(ts).toLocaleDateString('es-CO', { day: 'numeric', month: 'short' });
 const dia = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }; // hora local, no UTC
 const norm = s => String(s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+// Una categoría "nueva" que solo cambia mayúsculas, tildes o espacios es la que ya existe.
+const mismaCat = n => {
+  const clave = s => norm(s).replace(/\s/g, '');
+  return [...CATS, ...S.productos.map(p => p.cat)].find(c => clave(c) === clave(n)) || n.trim();
+};
 const uid = () => crypto.randomUUID();
 const hex = b => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 const byId = id => S.productos.find(p => p.id === id) || S.emp.find(e => e.id === id);
@@ -705,7 +710,7 @@ const FORM = {
   },
   prod(d, { id }) {
     const min = d.min.trim() ? num(d.min) : 0, costo = d.costo.trim() ? money(d.costo) : 0, stock = d.stock?.trim() ? num(d.stock) : 0;
-    const o = { nombre: d.nombre.trim(), cat: ((d.cat === '+' ? d.catn : d.cat) || '').trim(), unidad: d.unidad, min, costo };
+    const o = { nombre: d.nombre.trim(), cat: d.cat === '+' ? mismaCat(d.catn || '') : (d.cat || '').trim(), unidad: d.unidad, min, costo };
     if (!o.nombre) return toast('Escribe el nombre');
     if (!o.cat) return toast('Elige la categoría');
     if (!(min >= 0 && costo >= 0 && stock >= 0)) return toast('Revisa los números');

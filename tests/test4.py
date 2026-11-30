@@ -252,6 +252,20 @@ def csv_de_caja_suma_lo_vendido(page):  # BUG-017
     assert sum(int(f[-1]) for f in filas[1:]) == page.evaluate('venta(S.caja)') == 135000
 
 
+@caso
+def categoria_nueva_parecida_usa_la_existente(page):  # EVA-011
+    def crear(nombre, categoria):
+        page.evaluate("([nombre, catn]) => FORM.prod({ nombre, cat: '+', catn, unidad: 'und', min: '', costo: '', stock: '' }, { id: '' })",
+                      [nombre, categoria])
+        return prod(page, nombre)['cat']
+
+    assert crear('a', '  salsas  EN tarro ') == 'Salsas en tarro'
+    assert crear('b', 'BEBIDAS') == 'Bebidas'
+    assert crear('c', 'Lácteos') == 'Lácteos'
+    assert crear('d', ' lacteos') == 'Lácteos'
+    assert crear('e', 'Salsas frías') == 'Salsas frías'
+
+
 # --- fin ---
 
 
