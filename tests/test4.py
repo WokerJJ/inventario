@@ -266,6 +266,64 @@ def categoria_nueva_parecida_usa_la_existente(page):  # EVA-011
     assert crear('e', 'Salsas frías') == 'Salsas frías'
 
 
+@caso
+def dos_cierres_del_mes_eliminar_y_tocar_la_fila(page):  # EVA-010
+    ev = page.evaluate
+    tab(page, 'caja')
+    cierre(page, '100000', '2026-11-08')
+    cierre_hoy = "FORM.cierre({ ef: '200000', cons: '', turnos: '30000', fecha: dia(Date.now()) }, {})"
+    ev(cierre_hoy)
+    page.click('[data-act=per][data-v=mes]')
+    assert ev("venta(enPeriodo('2026-11'))") == 300000
+    assert '300.000' in page.inner_text('#app') and '270.000' in page.inner_text('#app')
+    assert page.locator('[data-act=editc]').count() == 3
+    # tocar la fila de un cierre abre la hoja de ese día con lo guardado
+    page.click(f'[data-act=editc]:has-text("{corta(page, 8)}")')
+    assert (fecha_hoja(page), page.input_value('#sheet [name=ef]')) == ('2026-11-08', '100000')
+    # eliminar solo quita ese día, y se puede deshacer
+    antes = ev(REG)
+    page.click('#sheet [data-act=delcierre]')
+    assert ev(REG) == [['2026-11-10', 200000], ['2026-11-10', 30000]]
+    page.click('#undo')
+    assert ev(REG) == antes
+
+
+@caso
+def cierre_con_fecha_futura_no_se_guarda(page):  # EVA-010
+    tab(page, 'caja')
+    cierre(page, '100', '2026-11-11')  # el campo no deja enviarlo
+    assert page.evaluate('S.caja.length') == 0
+    page.evaluate("FORM.cierre({ ef: '100', cons: '', turnos: '', fecha: '2026-11-11' }, {})")
+    assert page.evaluate('S.caja.length') == 0 and 'Fecha inválida' in page.inner_text('#toast')
+
+
+@caso
+def gasto_aparte_gasto_antiguo_y_productos_sin_costo(page):  # EVA-010
+    ev = page.evaluate
+    tab(page, 'caja')
+    ev("FORM.cierre({ ef: '100000', cons: '', turnos: '', fecha: dia(Date.now()) }, {})")
+    page.click('[data-act=pago][data-v=out]')
+    page.fill('#sheet [name=monto]', '7000')
+    page.click('#sheet label.chip:has-text("Otro efectivo")')
+    save_form(page)
+    # «Otro efectivo» es gasto pero no se suma a lo vendido
+    assert ev("[venta(S.caja), total(S.caja, 'out')]") == [100000, 7000]
+    # un gasto guardado antes de existir delDia: tampoco suma, se lista y se edita como «Otro efectivo»
+    ev("S.caja.push({ id: 'viejo', ts: Date.now(), tipo: 'out', medio: 'ef', monto: 3000, nota: 'Antiguo' }); render()")
+    assert ev("[venta(S.caja), total(S.caja, 'out')]") == [100000, 10000]
+    page.click('[data-act=editc][data-id=viejo]')
+    assert page.input_value('#sheet [name=medio]:checked') == 'ef'
+    save_form(page)
+    assert ev("S.caja.find(c => c.id === 'viejo').delDia") is False
+    # aviso de productos sin costo
+    assert 'Falta el costo' not in page.inner_text('#app')
+    con_pan(page, costo=0)
+    mov(page, 'SALIDA', '1')
+    mov(page, 'SALIDA', '1')
+    ev('render()')
+    assert 'Falta el costo de 1 producto(s).' in page.inner_text('#app')
+
+
 # --- fin ---
 
 
