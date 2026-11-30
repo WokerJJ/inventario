@@ -159,6 +159,34 @@ def conteos_del_mismo_dia_se_netean(page):  # BUG-012
     assert ev("suma(usado('2026-11'), m => -m.c * costoDe(m))") == 10000
 
 
+@caso
+def corregir_costo_de_entrada_llega_a_lo_posterior(page):  # BUG-013
+    ev = page.evaluate
+    con_pan(page, costo=0, stock=0)
+    mov(page, 'ENTRADA', '10', '25000')  # costo mal digitado
+    mov(page, 'SALIDA', '4')
+    mov(page, 'MERMA', '1')
+    mov(page, 'ENTRADA', '5', '3000')
+    mov(page, 'SALIDA', '1')
+    costos = 'S.movs.map(m => m.costo)'
+    ev("FORM.editm({ cant: '10', costo: '2500' }, { id: S.movs[0].id })")
+    assert ev(costos) == [2500, 2500, 2500, 3000, 3000]
+    assert ev('[S.movs[3].costoAntes, S.productos[0].costo]') == [2500, 3000]
+    page.click('#undo')
+    assert ev(costos) == [25000, 25000, 25000, 3000, 3000]
+    # anular la entrada devuelve el costo anterior a lo que lo heredó
+    ev('S.movs = []; S.productos[0].stock = 20; S.productos[0].costo = 1000')
+    mov(page, 'ENTRADA', '10', '25000')
+    mov(page, 'SALIDA', '4')
+    mov(page, 'ENTRADA', '10', '3000')
+    mov(page, 'SALIDA', '10')
+    ev('ACT.delm({ id: S.movs[0].id })')
+    assert ev(costos) == [1000, 3000, 3000]
+    assert ev('[S.movs[1].costoAntes, S.productos[0].costo]') == [1000, 3000]
+    page.click('#undo')
+    assert ev(costos) == [25000, 25000, 3000, 3000]
+
+
 # --- fin ---
 
 

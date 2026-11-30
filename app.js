@@ -359,6 +359,14 @@ function despues(m) {
   return { sig, stock: r3(byId(m.pid).stock - suma(sig, x => x.c)) };
 }
 
+// Lo movido después de una entrada, hasta la siguiente, heredó su costo: si ese costo cambia, cambia también.
+function reheredar(m, nuevo) {
+  for (const x of despues(m).sig) {
+    if (x.t === 'ENTRADA') { if (x.costoAntes === m.costo) x.costoAntes = nuevo; return; }
+    if (x.costo === m.costo) x.costo = nuevo;
+  }
+}
+
 function editMovSheet(mid) {
   const m = S.movs.find(x => x.id === mid), p = byId(m.pid);
   const val = m.t === 'AJUSTE' ? despues(m).stock : Math.abs(m.c);
@@ -565,6 +573,7 @@ const ACT = {
     undoable('Movimiento anulado', () => {
       // Solo si el costo vigente es el que puso esta entrada (no uno escrito a mano después).
       if (ultima && m.costoAntes !== undefined && p.costo === m.costo) p.costo = m.costoAntes;
+      if (m.t === 'ENTRADA' && m.costoAntes !== undefined) reheredar(m, m.costoAntes);
       plan.aplicar(); S.movs = S.movs.filter(x => x !== m); S.caja = S.caja.filter(c => c.movId !== id);
     });
   },
@@ -686,6 +695,7 @@ const FORM = {
       plan.aplicar();
       if (m.t === 'MERMA') m.motivo = d.motivo || m.motivo;
       if (m.t === 'ENTRADA') {
+        if (k > 0) reheredar(m, k);
         m.costo = k;
         if (S.movs.filter(x => x.pid === p.id && x.t === 'ENTRADA').at(-1) === m && k > 0) p.costo = k;
         if (cambia && !aMano) { pago.monto = Math.round(v * k); pago.nota = `${p.nombre} × ${qty(v)}`; }
