@@ -356,7 +356,7 @@ def contar_antes_o_despues_de_pagar_turnos(page):
     assert ev('S.contarDespues') is True
     tab(page, 'caja')
     page.click('[data-act=cierre]')
-    assert 'después de pagar' in page.inner_text('#sheet')
+    assert page.input_value('#sheet [name=despues]:checked') == '1'
     page.fill('#sheet [name=ef]', '70000')
     page.fill('#sheet [name=turnos]', '30000')
     save_form(page)
@@ -365,9 +365,42 @@ def contar_antes_o_despues_de_pagar_turnos(page):
     # el cierre anterior no cambia, ni siquiera al volver a guardarlo
     page.click('[data-act=per][data-v=mes]')
     page.click(f'[data-act=editc]:has-text("{corta(page, 8)}")')
-    assert 'antes de pagar' in page.inner_text('#sheet')
+    assert page.input_value('#sheet [name=despues]:checked') == ''
     save_form(page)
     assert ev('venta(S.caja)') == 200000
+
+
+@caso
+def el_cierre_permite_elegir_cuando_se_conto(page):  # BUG-019 / EVA-012
+    ev = page.evaluate
+    tab(page, 'caja')
+    elegido = lambda: ev("document.querySelector('#sheet [name=despues]:checked')?.value ?? null")
+    chip = lambda n: page.click(f'#sheet label.chip:has-text("{n} de pagar turnos")')
+    page.click('[data-act=cierre]')
+    assert page.locator('#sheet label.chip').all_inner_texts() == ['Antes de pagar turnos', 'Después de pagar turnos']
+    assert elegido() == ''
+    assert 'antes de pagar los turnos' not in page.inner_text('#sheet')  # la ayuda no contradice lo elegido
+    chip('Después')
+    check_layout(page, 'cierre con selector')
+    shot(page, '18-cierre-selector')
+    page.fill('#sheet [name=ef]', '70000')
+    page.fill('#sheet [name=turnos]', '30000')
+    save_form(page)
+    assert ev('[venta(S.caja), S.contarDespues]') == [100000, False]  # no cambia el ajuste global
+    # manda lo guardado en el cierre, y se puede corregir
+    page.click('[data-act=cierre]')
+    assert elegido() == '1'
+    chip('Antes')
+    save_form(page)
+    assert ev('venta(S.caja)') == 70000
+    # un cierre nuevo viene con el ajuste global
+    ev('S.contarDespues = true')
+    page.click('[data-act=cierre]')
+    assert elegido() == ''
+    cerrar_hoja(page)
+    page.click('[data-act=mover][data-d="-1"]')
+    page.click('[data-act=cierre]')
+    assert elegido() == '1'
 
 
 # --- fin ---

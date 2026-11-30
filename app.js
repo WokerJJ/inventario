@@ -296,7 +296,7 @@ const ajView = () => `<h3>Copia de seguridad</h3><p class="meta">${S.lastBackup 
   <h3>Para Excel (CSV)</h3><div class="grid"><button data-act="csvinv">Inventario</button><button data-act="csvcaja">Caja</button></div>
   <h3>Productos</h3><button class="wide" data-act="seed">Cargar insumos del negocio</button>
   <h3>Cierre de caja</h3><p class="meta">¿Cuándo cuentas la plata?</p>
-  <div class="chips wrap">${[['', 'Antes de pagar turnos'], ['1', 'Después de pagar turnos']].map(([v, n]) => {
+  <div class="chips wrap">${CONTEO.map(([v, n]) => {
     const on = !!v === S.contarDespues;
     return `<button class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-act="contar" data-v="${v}">${n}</button>`;
   }).join('')}</div>
@@ -430,13 +430,15 @@ function empSheet(id) {
     <button class="danger wide" data-act="dele" data-id="${id}">Eliminar empleado</button>`, false);
 }
 
+const CONTEO = [['', 'Antes de pagar turnos'], ['1', 'Después de pagar turnos']]; // '' = antes
 function cierreSheet(f, aviso) {
   const L = S.caja.filter(c => c.cierre && jornada(c.ts) === f);
   const val = fn => { const c = L.find(fn); return c ? txt(c.monto) : ''; };
   const despues = L.length ? L.some(c => c.despues) : S.contarDespues;
   const campo = (name, label, v, extra = '') => `<label>${label}<input name="${name}" inputmode="numeric" autocomplete="off" value="${v}" ${extra}></label>`;
-  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata ${despues ? 'después' : 'antes'} de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}" data-despues="${despues ? 1 : ''}">
+  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}">
     ${aviso ? `<div class="warn" role="status"><span>${aviso}</span></div>` : ''}
+    <label>¿Cuándo contaste la plata?</label>${radios('despues', CONTEO, despues ? '1' : '')}
     ${campo('ef', 'Efectivo contado', val(c => c.tipo === 'in' && c.medio === 'ef'), 'required')}
     ${campo('cons', 'Consignaciones (opcional)', val(c => c.tipo === 'in' && c.medio === 'cons'))}
     ${campo('turnos', 'Pago de turnos de hoy (total)', val(c => c.turnos))}
@@ -741,7 +743,8 @@ const FORM = {
     if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
     guardar(); toast('Guardado');
   },
-  cierre(d, { orig, despues = S.contarDespues }) {
+  cierre(d, { orig }) {
+    const despues = d.despues === undefined ? S.contarDespues : !!d.despues;
     const ef = money(d.ef), cons = d.cons.trim() ? money(d.cons) : 0, turnos = d.turnos.trim() ? money(d.turnos) : 0;
     if (!(ef >= 0 && cons >= 0 && turnos >= 0)) return toast('Monto inválido');
     const ts = d.fecha === jornada(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
@@ -753,10 +756,10 @@ const FORM = {
     // Un solo cierre por día: guardar de nuevo lo reemplaza.
     undoable(mover ? 'Cierre movido' : 'Cierre guardado', () => {
       S.caja = S.caja.filter(c => !(c.cierre && [d.fecha, orig].includes(jornada(c.ts))));
-      const add = o => S.caja.push({ id: uid(), ts, cierre: true, despues: !!despues, ...o });
+      const add = o => S.caja.push({ id: uid(), ts, cierre: true, despues, ...o });
       add({ tipo: 'in', medio: 'ef', monto: ef, nota: 'Cierre del día' });
       if (cons) add({ tipo: 'in', medio: 'cons', monto: cons, nota: 'Cierre del día' });
-      if (turnos) add({ tipo: 'out', medio: 'ef', delDia: !!despues, turnos: true, monto: turnos, nota: 'Turnos del día' });
+      if (turnos) add({ tipo: 'out', medio: 'ef', delDia: despues, turnos: true, monto: turnos, nota: 'Turnos del día' });
     });
   },
   emp(d) {
