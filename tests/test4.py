@@ -19,7 +19,7 @@ def hora(d, h=20):
 
 def limpiar(page):
     page.clock.set_system_time(hora(10))
-    page.evaluate("""() => { Object.assign(S, { productos: [], movs: [], emp: [], caja: [], draft: {} });
+    page.evaluate("""() => { Object.assign(S, { productos: [], movs: [], emp: [], caja: [], draft: {}, contarDespues: false });
         counting = false; q = ''; cat = ''; periodo = ''; view = 'inv'; closeSheet(); hideToast(); persist(); render(); }""")
 
 
@@ -322,6 +322,25 @@ def gasto_aparte_gasto_antiguo_y_productos_sin_costo(page):  # EVA-010
     mov(page, 'SALIDA', '1')
     ev('render()')
     assert 'Falta el costo de 1 producto(s).' in page.inner_text('#app')
+
+
+@caso
+def pasada_la_medianoche_sigue_siendo_la_misma_jornada(page):  # BUG-016
+    ev = page.evaluate
+    con_pan(page, costo=1000)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    mov(page, 'SALIDA', '2')
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert fecha_hoja(page) == '2026-11-10'
+    page.fill('#sheet [name=ef]', '50000')
+    save_form(page)
+    assert ev("[jornada(S.caja[0].ts), usado('2026-11-10').length, usado('2026-11-11').length]") == ['2026-11-10', 1, 0]
+    # a las 6 ya es otro día
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 6, 0, tzinfo=BOGOTA))
+    page.click('[data-act=cierre]')
+    assert fecha_hoja(page) == '2026-11-11'
+    cerrar_hoja(page)
 
 
 # --- fin ---
