@@ -267,7 +267,7 @@ function cajaView() {
     <div class="sum">${caja('Vendido', 'pos', ventas, venta(L, 'ef'), venta(L, 'cons'))}${caja('Gastos', 'neg', gastos, total(L, 'out', 'ef'), total(L, 'out', 'cons'))}</div>
     ${porDia && !cerrado ? '<p class="meta">Falta el cierre de este día: las ganancias aún no están completas.</p>' : ''}
     ${gana('Ganancia con gastos', ventas - gastos, 'Vendido menos gastos y turnos.')}
-    ${gana('Ganancia sobre lo usado', ventas - insumos - turnos, `Vendido menos insumos usados (${cop(insumos)}) y turnos (${cop(turnos)}). No resta servicios ni arriendo.${sinCosto ? ` Falta el costo de ${sinCosto} producto(s).` : ''}`)}
+    ${gana('Ganancia sobre lo usado', ventas - insumos - turnos, `Vendido menos insumos usados (${cop(insumos)}) y turnos (${cop(turnos)}). Los insumos se descuentan el día en que se anotan o se cuentan. No resta servicios ni arriendo.${porDia && !U.length ? ' No hay consumo registrado este día: no se está restando ningún insumo.' : ''}${sinCosto ? ` Falta el costo de ${sinCosto} producto(s).` : ''}`)}
     ${L.map(c => `<button class="row" data-act="editc" data-id="${c.id}"><span class="nm">${esc(c.nota || (c.tipo === 'in' ? 'Ingreso' : 'Gasto'))}
       <small>${fecha(c.ts)} · ${c.delDia ? 'Efectivo, antes de contar' : MEDIO[c.medio]}${c.abonoId ? ' · va en el cierre' : ''}</small></span>
       <span class="qt ${c.tipo === 'out' ? 'neg' : c.abonoId ? '' : 'pos'}">${c.tipo === 'in' ? '' : '−'}${cop(c.monto)}</span></button>`).join('')

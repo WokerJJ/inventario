@@ -217,6 +217,25 @@ def gasto_obliga_a_elegir_de_donde_sale(page):  # BUG-015 / EVA-008
     assert ev(elegido) == ''
 
 
+@caso
+def la_ganancia_sobre_lo_usado_explica_cuando_se_descuenta(page):  # EVA-009
+    con_pan(page)
+    tab(page, 'caja')
+    texto = lambda: page.inner_text('#app')
+    aviso = 'No hay consumo registrado este día'
+    assert 'se descuentan el día en que se anotan o se cuentan' in texto()
+    assert aviso in texto()
+    mov(page, 'SALIDA', '1')
+    page.evaluate('render()')
+    assert aviso not in texto()
+    page.click('[data-act=mover][data-d="-1"]')
+    assert aviso in texto()
+    page.click('[data-act=per][data-v=mes]')
+    assert aviso not in texto() and 'se anotan o se cuentan' in texto()
+    check_layout(page, 'caja con notas')
+    shot(page, '17-caja-notas')
+
+
 # --- fin ---
 
 
