@@ -1,0 +1,166 @@
+"""Recorrido completo como lo haría el jefe."""
+import json
+from common import *
+
+
+def body(page, ctx, url):
+    setup(page)
+    shot(page, '01-vacio')
+    page.click('#list [data-act=seed]')
+    assert state(page, 'S.productos.length') == 36
+    page.evaluate('hideToast()')
+    shot(page, '02-inventario')
+    check_layout(page, 'inventario')
+
+    # búsqueda sin tildes
+    page.fill('#q', 'tartara')
+    assert page.locator('.row').count() == 1
+    page.fill('#q', '')
+
+    # conteo rápido: el borrador sobrevive a una recarga
+    page.click('[data-act=count]')
+    page.fill('[aria-label="Cantidad de Coca-Cola 400 ml"]', '24')
+    page.click('[aria-label="Sumar 1 a Coca-Cola 3 L"]')
+    page.click('[aria-label="Sumar 1 a Coca-Cola 3 L"]')
+    check_layout(page, 'conteo')
+    shot(page, '03-conteo')
+    page.wait_for_timeout(300)
+    page.reload()
+    pin(page)
+    page.click('.warn [data-act=count]')
+    assert page.input_value('[aria-label="Cantidad de Coca-Cola 400 ml"]') == '24'
+    page.click('[data-act=savecount]')
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 24
+    assert prod(page, 'Coca-Cola 3 L')['stock'] == 2
+    page.click('#undo')
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 0
+    assert state(page, 'Object.keys(S.draft).length') == 2
+    page.click('[data-act=count]')
+    page.click('[data-act=savecount]')
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 24
+
+    # entrada pagada por consignación: costo con punto de miles
+    open_prod(page, 'Coca-Cola 400 ml')
+    page.click('[data-act=mov][data-t=ENTRADA]')
+    page.fill('[name=cant]', '10')
+    page.fill('[name=costo]', '2.500')
+    page.click('label.chip:has-text("Consignación")')
+    check_layout(page, 'entrada')
+    shot(page, '04-entrada')
+    save_form(page)
+    p = prod(page, 'Coca-Cola 400 ml')
+    assert (p['stock'], p['costo']) == (34, 2500), p
+    assert state(page, 'S.caja[0].monto') == 25000
+
+    # corregir y anular
+    open_prod(page, 'Coca-Cola 400 ml')
+    shot(page, '05-producto')
+    check_layout(page, 'producto')
+    page.locator('[data-act=editm]').first.click()
+    page.fill('[name=cant]', '12')
+    save_form(page)
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 36
+    assert state(page, 'S.caja[0].monto') == 30000
+    open_prod(page, 'Coca-Cola 400 ml')
+    page.locator('[data-act=editm]').first.click()
+    shot(page, '06-corregir')
+    page.click('[data-act=delm]')
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 24
+    assert state(page, 'S.caja.length') == 0
+    page.click('#undo')
+    assert prod(page, 'Coca-Cola 400 ml')['stock'] == 36
+    assert state(page, 'S.caja.length') == 1
+
+    # editar y agregar insumos
+    open_prod(page, 'Coca-Cola 3 L')
+    page.click('[data-act=editp]')
+    page.fill('[name=min]', '6')
+    page.fill('[name=costo]', '7.000')
+    save_form(page)
+    assert prod(page, 'Coca-Cola 3 L')['costo'] == 7000
+    page.click('.fab')
+    page.fill('[name=nombre]', 'Queso mozarella')
+    page.fill('[name=cat]', 'Complementos')
+    page.select_option('[name=unidad]', 'kg')
+    page.fill('[name=stock]', '2,5')
+    save_form(page)
+    assert prod(page, 'Queso mozarella')['stock'] == 2.5
+
+    # merma
+    open_prod(page, 'Coca-Cola 400 ml')
+    page.click('[data-act=mov][data-t=MERMA]')
+    page.fill('[name=cant]', '2')
+    page.click('label.chip:has-text("Vencido")')
+    save_form(page)
+
+    # caja
+    tab(page, 'caja')
+    for tipo, monto, medio, nota in [('in', '1.500.000', 'Efectivo', 'Ventas del día'),
+                                     ('in', '420.000', 'Consignación', 'Domicilios'),
+                                     ('out', '380.000', 'Efectivo', 'Carnes')]:
+        page.click(f'[data-act=pago][data-v={tipo}]')
+        page.fill('[name=monto]', monto)
+        page.click(f'label.chip:has-text("{medio}")')
+        page.fill('[name=nota]', nota)
+        check_layout(page, 'pago')
+        save_form(page)
+    assert state(page, "total(S.caja,'in')") == 1920000
+    assert state(page, "total(S.caja,'out','ef')") == 380000
+    page.evaluate('hideToast()')
+    check_layout(page, 'caja')
+    shot(page, '07-caja')
+
+    # empleados: abono en efectivo entra a caja; por nómina no
+    tab(page, 'eq')
+    page.click('.fab')
+    page.fill('[name=nombre]', 'Camila')
+    save_form(page)
+    for s, monto, medio in [('mas', '50.000', None), ('ab', '20.000', 'Efectivo'), ('ab', '10.000', 'Descuento de nómina')]:
+        page.click('.row:has-text("Camila")')
+        page.click(f'[data-act=cta][data-s={s}]')
+        page.fill('[name=monto]', monto)
+        if medio:
+            page.click(f'label.chip:has-text("{medio}")')
+        save_form(page)
+    assert state(page, 'S.emp[0].saldo') == 20000
+    assert state(page, "total(S.caja,'in')") == 1940000
+    shot(page, '08-equipo')
+    check_layout(page, 'equipo')
+
+    # gráficas
+    tab(page, 'inv')
+    page.click('[data-act=charts]')
+    for k in ['valor', 'meses', 'medio', 'consumo', 'merma']:
+        page.click(f'[data-act=chart][data-v={k}]')
+        page.wait_for_timeout(300)
+        check_layout(page, 'grafica ' + k)
+        shot(page, f'09-grafica-{k}')
+    page.click('#sheet .x')
+
+    # pedido
+    tab(page, 'ped')
+    assert 'Coca-Cola 3 L' in page.inner_text('#app')
+    check_layout(page, 'pedido')
+    shot(page, '10-pedido')
+
+    # ajustes: CSV y copia
+    tab(page, 'aj')
+    check_layout(page, 'ajustes')
+    shot(page, '11-ajustes')
+    with page.expect_download() as d:
+        page.click('[data-act=csvinv]')
+    text = open(d.value.path(), encoding='utf-8-sig').read()
+    assert d.value.suggested_filename == 'inventario.csv'
+    assert 'Producto;Categoría;Unidad;Stock;Mínimo;Costo;Valor;Estado' in text
+    assert 'Queso mozarella;Complementos;kg;2,5;0;0;0;Sin mínimo' in text, text
+    with page.expect_download() as d:
+        page.click('[data-act=csvcaja]')
+    assert ';Ingreso;Efectivo;Ventas del día;1500000' in open(d.value.path(), encoding='utf-8-sig').read()
+    with page.expect_download() as d:
+        page.click('[data-act=exp]')
+    assert d.value.suggested_filename == 'inventario.json'
+    data = json.load(open(d.value.path(), encoding='utf-8'))
+    assert data['lastBackup'] > 0 and len(data['caja']) == 5
+
+
+run(body)

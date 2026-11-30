@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3d8bfd"/><stop offset=".55" stop-color="#0d6efd"/><stop offset="1" stop-color="#3b2a8c"/></linearGradient>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".34"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#f)"/>
+  <circle cx="110" cy="70" r="200" fill="#fff" opacity=".12"/>
+  <!-- tarjeta de vidrio con caja de inventario -->
+  <rect x="96" y="96" width="320" height="320" rx="76" fill="url(#g)" stroke="#fff" stroke-opacity=".5" stroke-width="4"/>
+  <g stroke="#fff" stroke-width="18" stroke-linejoin="round" stroke-linecap="round" fill="none">
+    <path d="M256 152l96 52v108l-96 52-96-52V204z" fill="#fff" fill-opacity=".14"/>
+    <path d="M160 204l96 52 96-52M256 256v108M208 178l96 52"/>
+  </g>
+</svg>

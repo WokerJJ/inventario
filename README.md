@@ -2,6 +2,15 @@
 
 App de inventario para iPhone. Funciona sin internet. Los datos se guardan solo en el teléfono (IndexedDB), sin servidor ni base de datos externa.
 
+## Qué hace
+
+- **Inventario:** productos por categoría, semáforo de stock, entradas, salidas, merma y conteos. Botón *Cargar insumos del negocio* con la lista inicial.
+- **Contar:** todos los productos en una pantalla, con − y ＋. El borrador se guarda solo.
+- **Corregir:** toca un movimiento para cambiarlo o anularlo. Si hubo un conteo posterior, ese conteo manda y el stock actual no cambia.
+- **Caja:** ingresos y gastos en efectivo o consignación, con balance del mes.
+- **Pedido**, **Equipo** (deudas de empleados) y **Gráficas**.
+- **Excel:** exporta inventario y caja en CSV.
+
 ## Publicar (gratis, GitHub Pages)
 
 1. Crea un repo **público** llamado `inventario` en tu GitHub y sube todo el contenido de esta carpeta a la raíz.
@@ -25,10 +34,25 @@ Sube los cambios al repo. La app se actualiza sola la siguiente vez que se abra 
 ## Probar en tu PC
 
 ```bash
-cd inventario && python3 -m http.server 8000
+cd inventario && python -m http.server 8000
 # abre http://localhost:8000
+```
+
+## Pruebas automáticas
+
+Necesitan Python y Playwright (solo para desarrollar; la app no tiene dependencias).
+
+```bash
+pip install playwright && python -m playwright install chromium webkit
+python tests/smoke.py chromium   # recorrido completo
+python tests/test2.py webkit     # casos límite
+python tests/test3.py chromium   # regresiones de fallas corregidas
 ```
 
 ## Copia de seguridad
 
-Ajustes → *Guardar copia* genera un `.json` (se envía a Archivos o WhatsApp). *Restaurar copia* lo recarga. El jefe no necesita usarlo; hazla tú cada vez que lo visites.
+Ajustes → *Guardar copia* genera siempre `inventario.json` (en iPhone, al guardarlo en Archivos elige *Reemplazar*). La app avisa si pasan más de 7 días sin copia. *Restaurar copia* la recarga. La copia no va cifrada: contiene la caja y las deudas.
+
+## Iconos
+
+El dibujo fuente es `icons/icon.svg`. iOS no cambia el icono de una app ya instalada y **no conviene reinstalarla solo por eso**: al borrarla se pierden los datos.
