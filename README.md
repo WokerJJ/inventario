@@ -46,6 +46,7 @@ Necesitan Python y Playwright (solo para desarrollar; la app no tiene dependenci
 pip install playwright && python -m playwright install chromium webkit
 python tests/smoke.py chromium   # recorrido completo
 python tests/test2.py webkit     # casos límite
+python tests/test3.py chromium   # regresiones de fallas corregidas
 ```
 
 ## Copia de seguridad

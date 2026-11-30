@@ -195,6 +195,7 @@ function countView() {
 }
 
 function setDraft(id, v) {
+  hideToast(); // un "Deshacer" pendiente pisaría lo que se está contando
   if (v.trim() === '') delete S.draft[id]; else S.draft[id] = v;
   $('#nc').textContent = Object.keys(S.draft).length;
   persist();

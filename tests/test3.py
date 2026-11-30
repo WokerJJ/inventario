@@ -173,6 +173,19 @@ def anular_entrada_restaura_costo(page):  # EVA-003
     assert ev(costo) == 400
 
 
+@caso
+def contar_oculta_deshacer_pendiente(page):  # BUG-007
+    con_pan(page, stock=3)
+    page.click('[data-act=count]')
+    for contar in (lambda: page.fill('[data-cnt=p1]', '8'), lambda: page.click('[data-act=step][data-d="1"]'),
+                   lambda: page.click('[data-act=step][data-d="-1"]')):
+        page.fill('[data-cnt=p1]', '5')
+        page.click('[data-act=clear]')
+        assert page.is_visible('#undo')
+        contar()
+        assert page.is_hidden('#undo')
+
+
 # --- fin ---
 
 
