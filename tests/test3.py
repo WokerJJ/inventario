@@ -82,6 +82,23 @@ def reconecta_indexeddb(page):  # BUG-003
     assert page.is_hidden('#toast')
 
 
+@caso
+def separadores_de_miles(page):  # BUG-005
+    ev = page.evaluate
+    r = ev("['1.500', '1.500,5', '12.000.000', '0.500', '2.5', '2,5', '1500'].map(num)")
+    assert r == [1500, 1500.5, 12000000, 0.5, 2.5, 2.5, 1500], r
+    r = ev("['15,000', '1,500,000', '$ 15.000', '2500,5'].map(money)")
+    assert r == [15000, 1500000, 15000, 2500.5], r
+    # lo que la app escribe en un campo se vuelve a leer igual
+    assert ev('[1500, 1.5, 0.125, 1500.25].map(n => num(txt(n)))') == [1500, 1.5, 0.125, 1500.25]
+    # el conteo con − y ＋ entiende "1.500"
+    con_pan(page, stock=3)
+    page.click('[data-act=count]')
+    page.fill('[data-cnt=p1]', '1.500')
+    page.click('[data-act=step][data-d="1"]')
+    assert page.input_value('[data-cnt=p1]') == '1501'
+
+
 # --- fin ---
 
 

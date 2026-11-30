@@ -30,9 +30,19 @@ const persist = () => kv('readwrite', s => s.put(S, 'state'))
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const num = v => { const s = String(v ?? '').trim().replace(',', '.'); return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN; };
-// En Colombia el punto separa miles: "15.000" son quince mil, no quince.
-const money = v => num(String(v ?? '').replace(/[$\s.]/g, ''));
+// En Colombia el punto separa miles y la coma es decimal. "1.500" son mil quinientos;
+// "0.500" y "2.5" siguen siendo decimales porque no forman un grupo de miles.
+const num = v => {
+  let s = String(v ?? '').trim();
+  if (/^-?[1-9]\d{0,2}(\.\d{3})+(,\d*)?$/.test(s)) s = s.replace(/\./g, '');
+  s = s.replace(',', '.');
+  return /^-?(\d+\.?\d*|\.\d+)$/.test(s) ? Number(s) : NaN;
+};
+// En la plata el punto siempre es de miles; la coma también cuando agrupa de a tres ("15,000").
+const money = v => {
+  const s = String(v ?? '').replace(/[$\s]/g, '');
+  return num(s.replace(/^[1-9]\d{0,2}(,\d{3})+$/, x => x.replace(/,/g, '')).replace(/\./g, ''));
+};
 const r3 = n => Math.round(n * 1000) / 1000;
 const suma = (L, f) => L.reduce((s, x) => s + f(x), 0);
 const cop = n => new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n || 0);
