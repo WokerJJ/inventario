@@ -47,6 +47,7 @@ Necesitan Python y Playwright (solo para desarrollar; la app no tiene dependenci
 ```bash
 pip install playwright && python -m playwright install chromium webkit
 python tests/smoke.py chromium   # recorrido completo
+python tests/test5.py chromium  # guardar la copia
 python tests/test2.py webkit     # casos límite
 python tests/test3.py chromium   # regresiones de fallas corregidas
 python tests/test4.py chromium   # caja, consumo y categorías (reloj simulado)
@@ -54,7 +55,7 @@ python tests/test4.py chromium   # caja, consumo y categorías (reloj simulado)
 
 ## Copia de seguridad
 
-Ajustes → *Guardar copia* genera siempre `inventario.json` (en iPhone, al guardarlo en Archivos elige *Reemplazar*). La app avisa si pasan más de 7 días sin copia. *Restaurar copia* la recarga. La copia no va cifrada: contiene la caja y las deudas.
+Ajustes → *Guardar copia* genera siempre `inventario.json`. En iPhone se abre la hoja de compartir: *Guardar en Archivos*, la misma carpeta y *Reemplazar*, así queda un solo archivo. En Android y PC se descarga, y el navegador crea `inventario (1).json`, etc.: hay que borrar las viejas. La app avisa si pasan más de 7 días sin copia. *Restaurar copia* la recarga. La copia no va cifrada: contiene la caja y las deudas.
 
 ## Iconos
 
