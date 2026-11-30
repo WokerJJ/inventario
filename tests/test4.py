@@ -343,6 +343,33 @@ def pasada_la_medianoche_sigue_siendo_la_misma_jornada(page):  # BUG-016
     cerrar_hoja(page)
 
 
+@caso
+def contar_antes_o_despues_de_pagar_turnos(page):
+    ev = page.evaluate
+    tab(page, 'caja')
+    cierre(page, '100000', '2026-11-08', turnos='30000')  # antes (por defecto)
+    assert ev('venta(S.caja)') == 100000
+    tab(page, 'aj')
+    page.click('[data-act=contar][data-v="1"]')
+    check_layout(page, 'ajuste de conteo')
+    shot(page, '15-ajuste')
+    assert ev('S.contarDespues') is True
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert 'después de pagar' in page.inner_text('#sheet')
+    page.fill('#sheet [name=ef]', '70000')
+    page.fill('#sheet [name=turnos]', '30000')
+    save_form(page)
+    # contado 70.000 después de pagar 30.000 = se vendieron 100.000
+    assert ev("venta(enPeriodo('2026-11-10'))") == 100000
+    # el cierre anterior no cambia, ni siquiera al volver a guardarlo
+    page.click('[data-act=per][data-v=mes]')
+    page.click(f'[data-act=editc]:has-text("{corta(page, 8)}")')
+    assert 'antes de pagar' in page.inner_text('#sheet')
+    save_form(page)
+    assert ev('venta(S.caja)') == 200000
+
+
 # --- fin ---
 
 

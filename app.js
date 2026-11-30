@@ -97,7 +97,7 @@ const SEED = [
   ['Empaques', 'paq', ['Palillos', 'Servilletas', 'Porta hamburguesa', 'Porta perro', 'Caja de icopor C1', 'Caja de icopor C2', 'Caja de icopor C3']],
 ];
 
-const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0 });
+const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0, contarDespues: false });
 let S, view = 'inv', q = '', cat = '', counting = false, periodo = '', hoyVisto = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
 
 const low = p => p.min > 0 && p.stock <= p.min;
@@ -236,7 +236,7 @@ const enPeriodo = pre => S.caja.filter(c => jornada(c.ts).startsWith(pre));
 const total = (L, tipo, medio) => suma(L.filter(c => c.tipo === tipo && (!medio || c.medio === medio)), c => c.monto);
 /* El jefe no anota cada venta: cuenta la plata al cierre. Ahí ya van domicilios y abonos
    (por eso el abono no se suma otra vez) y ya faltan los pagos hechos con ella (se suman de vuelta).
-   Los turnos se pagan después de contar, así que no se suman. */
+   Los turnos solo se suman de vuelta si en Ajustes se cuenta después de pagarlos. */
 const venta = (L, medio) => suma(L.filter(c => (!medio || c.medio === medio) && (c.tipo === 'in' ? !c.abonoId : c.delDia)), c => c.monto);
 // Lo que se consumió según el inventario: salidas, merma y faltantes encontrados al contar.
 // Los conteos de un producto en un mismo día se netean: un número mal digitado y vuelto a contar no es consumo.
@@ -295,6 +295,11 @@ const ajView = () => `<h3>Copia de seguridad</h3><p class="meta">${S.lastBackup 
   <input id="imp" type="file" accept="application/json,.json" hidden>
   <h3>Para Excel (CSV)</h3><div class="grid"><button data-act="csvinv">Inventario</button><button data-act="csvcaja">Caja</button></div>
   <h3>Productos</h3><button class="wide" data-act="seed">Cargar insumos del negocio</button>
+  <h3>Cierre de caja</h3><p class="meta">¿Cuándo cuentas la plata?</p>
+  <div class="chips wrap">${[['', 'Antes de pagar turnos'], ['1', 'Después de pagar turnos']].map(([v, n]) => {
+    const on = !!v === S.contarDespues;
+    return `<button class="chip ${on ? 'on' : ''}" aria-pressed="${on}" data-act="contar" data-v="${v}">${n}</button>`;
+  }).join('')}</div>
   <h3>Seguridad</h3><div class="grid"><button data-act="chpin">Cambiar PIN</button><button data-act="lock">Bloquear ya</button></div>
   <h3>Almacenamiento</h3><p class="meta" id="stor">…</p>`;
 
@@ -428,8 +433,9 @@ function empSheet(id) {
 function cierreSheet(f, aviso) {
   const L = S.caja.filter(c => c.cierre && jornada(c.ts) === f);
   const val = fn => { const c = L.find(fn); return c ? txt(c.monto) : ''; };
+  const despues = L.length ? L.some(c => c.despues) : S.contarDespues;
   const campo = (name, label, v, extra = '') => `<label>${label}<input name="${name}" inputmode="numeric" autocomplete="off" value="${v}" ${extra}></label>`;
-  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata antes de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}">
+  openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata ${despues ? 'después' : 'antes'} de pagar los turnos, sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}" data-despues="${despues ? 1 : ''}">
     ${aviso ? `<div class="warn" role="status"><span>${aviso}</span></div>` : ''}
     ${campo('ef', 'Efectivo contado', val(c => c.tipo === 'in' && c.medio === 'ef'), 'required')}
     ${campo('cons', 'Consignaciones (opcional)', val(c => c.tipo === 'in' && c.medio === 'cons'))}
@@ -623,6 +629,7 @@ const ACT = {
   },
   charts() { chartSheet(view === 'caja' ? 'meses' : 'valor'); },
   chart({ v }) { chartSheet(v); },
+  contar({ v }) { S.contarDespues = !!v; persist(); render(); },
   per({ v }) { periodo = v === 'dia' ? jornada(Date.now()) : periodo.slice(0, 7); render(); },
   mover({ d }) {
     const porDia = periodo.length > 7, x = new Date((porDia ? periodo : periodo + '-15') + 'T12:00');
@@ -734,7 +741,7 @@ const FORM = {
     if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
     guardar(); toast('Guardado');
   },
-  cierre(d, { orig }) {
+  cierre(d, { orig, despues = S.contarDespues }) {
     const ef = money(d.ef), cons = d.cons.trim() ? money(d.cons) : 0, turnos = d.turnos.trim() ? money(d.turnos) : 0;
     if (!(ef >= 0 && cons >= 0 && turnos >= 0)) return toast('Monto inválido');
     const ts = d.fecha === jornada(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
@@ -746,10 +753,10 @@ const FORM = {
     // Un solo cierre por día: guardar de nuevo lo reemplaza.
     undoable(mover ? 'Cierre movido' : 'Cierre guardado', () => {
       S.caja = S.caja.filter(c => !(c.cierre && [d.fecha, orig].includes(jornada(c.ts))));
-      const add = o => S.caja.push({ id: uid(), ts, cierre: true, ...o });
+      const add = o => S.caja.push({ id: uid(), ts, cierre: true, despues: !!despues, ...o });
       add({ tipo: 'in', medio: 'ef', monto: ef, nota: 'Cierre del día' });
       if (cons) add({ tipo: 'in', medio: 'cons', monto: cons, nota: 'Cierre del día' });
-      if (turnos) add({ tipo: 'out', medio: 'ef', delDia: false, turnos: true, monto: turnos, nota: 'Turnos del día' });
+      if (turnos) add({ tipo: 'out', medio: 'ef', delDia: !!despues, turnos: true, monto: turnos, nota: 'Turnos del día' });
     });
   },
   emp(d) {
