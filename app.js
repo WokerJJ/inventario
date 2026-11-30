@@ -603,14 +603,16 @@ const FORM = {
     if (!(k >= 0)) return toast('Costo inválido');
     const plan = planCorreccion(m, v);
     if (plan.error) return toast(plan.error);
-    undoable('Movimiento corregido', () => {
+    // El pago ligado solo se recalcula si cambió la entrada y nadie ajustó el monto a mano.
+    const pago = m.t === 'ENTRADA' && S.caja.find(x => x.movId === m.id);
+    const cambia = pago && (v !== m.c || k !== m.costo), aMano = cambia && pago.monto !== Math.round(m.c * m.costo);
+    undoable(aMano ? 'Corregido. El pago en Caja no cambió porque lo editaste a mano: revísalo.' : 'Movimiento corregido', () => {
       plan.aplicar();
       if (m.t === 'MERMA') m.motivo = d.motivo || m.motivo;
       if (m.t === 'ENTRADA') {
         m.costo = k;
         if (S.movs.filter(x => x.pid === p.id && x.t === 'ENTRADA').at(-1) === m && k > 0) p.costo = k;
-        const pago = S.caja.find(x => x.movId === m.id);
-        if (pago) { pago.monto = Math.round(v * k); pago.nota = `${p.nombre} × ${qty(v)}`; }
+        if (cambia && !aMano) { pago.monto = Math.round(v * k); pago.nota = `${p.nombre} × ${qty(v)}`; }
       }
       delete S.draft[p.id];
     });

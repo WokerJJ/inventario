@@ -99,6 +99,25 @@ def separadores_de_miles(page):  # BUG-005
     assert page.input_value('[data-cnt=p1]') == '1501'
 
 
+@caso
+def corregir_entrada_respeta_pago_manual(page):  # BUG-004 / EVA-002
+    ev = page.evaluate
+    con_pan(page)
+    ev("FORM.mov({ cant: '10', costo: '100', medio: 'ef' }, { id: 'p1', t: 'ENTRADA' })")
+    corregir = lambda cant, costo='100': ev("([cant, costo]) => FORM.editm({ cant, costo }, { id: S.movs[0].id })", [cant, costo])
+    pago = '[S.caja[0].monto, S.caja[0].nota]'
+    corregir('12')  # monto automático: se recalcula
+    assert ev(pago) == [1200, 'Pan × 12']
+    ev("S.caja[0].monto = 1100; S.caja[0].nota = 'con descuento'")  # editado a mano
+    corregir('12')  # sin cambios: no se toca ni se avisa
+    assert ev(pago) == [1100, 'con descuento'] and 'Caja' not in page.inner_text('#toast')
+    corregir('15')
+    assert ev(pago) == [1100, 'con descuento'] and ev('S.movs[0].c') == 15
+    assert 'Caja' in page.inner_text('#toast')
+    corregir('15', '200')  # sigue siendo manual
+    assert ev(pago) == [1100, 'con descuento']
+
+
 # --- fin ---
 
 
