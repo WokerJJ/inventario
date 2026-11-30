@@ -187,6 +187,36 @@ def corregir_costo_de_entrada_llega_a_lo_posterior(page):  # BUG-013
     assert ev(costos) == [25000, 25000, 3000, 3000]
 
 
+@caso
+def gasto_obliga_a_elegir_de_donde_sale(page):  # BUG-015 / EVA-008
+    ev = page.evaluate
+    con_pan(page)
+    tab(page, 'caja')
+    rotulos = ['De hoy, antes de contar', 'Otro efectivo', 'Consignación']
+    elegido = "document.querySelector('#sheet [name=medio]:checked')?.value ?? null"
+    page.click('[data-act=pago][data-v=out]')
+    assert page.locator('#sheet label.chip').all_inner_texts() == rotulos
+    assert ev(elegido) is None
+    page.fill('#sheet [name=monto]', '500')
+    save_form(page)
+    assert ev('S.caja.length') == 0 and 'Elige' in page.inner_text('#toast')
+    check_layout(page, 'gasto sin elegir')
+    shot(page, '16-gasto')
+    page.click('#sheet label.chip:has([value=ef])')
+    save_form(page)
+    assert ev('S.caja.map(c => [c.medio, c.delDia])') == [['ef', False]]
+    # editar conserva la opción
+    for medio, delDia, esperado in (('ef', False, 'ef'), ('ef', True, 'efd'), ('cons', False, 'cons')):
+        ev('([medio, delDia]) => { Object.assign(S.caja[0], { medio, delDia }); render(); }', [medio, delDia])
+        page.click('[data-act=editc]')
+        assert ev(elegido) == esperado
+        cerrar_hoja(page)
+    # en la entrada de insumos «No» sigue por defecto
+    ev("movSheet('p1', 'ENTRADA')")
+    assert page.locator('#sheet label.chip').all_inner_texts() == ['No', *rotulos]
+    assert ev(elegido) == ''
+
+
 # --- fin ---
 
 

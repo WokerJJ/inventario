@@ -69,7 +69,7 @@ const MOTIVOS = ['Vencido', 'Dañado', 'Error', 'Otro'];
 const TIPO = { ENTRADA: 'Entrada', SALIDA: 'Salida', MERMA: 'Merma', AJUSTE: 'Conteo' };
 const MEDIO = { ef: 'Efectivo', cons: 'Consignación', nom: 'Descuento de nómina' };
 // De dónde sale un pago: solo lo tomado de la plata del día antes de contarla se suma de vuelta.
-const ORIGEN = [['efd', 'Efectivo del día'], ['ef', 'Efectivo aparte'], ['cons', 'Consignación']];
+const ORIGEN = [['efd', 'De hoy, antes de contar'], ['ef', 'Otro efectivo'], ['cons', 'Consignación']];
 const origen = v => v === 'efd' ? { medio: 'ef', delDia: true } : { medio: v, delDia: false };
 const TABS = [['inv', 'Inventario'], ['ped', 'Pedido'], ['caja', 'Caja'], ['eq', 'Equipo'], ['aj', 'Ajustes']];
 const SEMANA = 7 * 864e5;
@@ -269,7 +269,7 @@ function cajaView() {
     ${gana('Ganancia con gastos', ventas - gastos, 'Vendido menos gastos y turnos.')}
     ${gana('Ganancia sobre lo usado', ventas - insumos - turnos, `Vendido menos insumos usados (${cop(insumos)}) y turnos (${cop(turnos)}). No resta servicios ni arriendo.${sinCosto ? ` Falta el costo de ${sinCosto} producto(s).` : ''}`)}
     ${L.map(c => `<button class="row" data-act="editc" data-id="${c.id}"><span class="nm">${esc(c.nota || (c.tipo === 'in' ? 'Ingreso' : 'Gasto'))}
-      <small>${fecha(c.ts)} · ${c.delDia ? 'Efectivo del día' : MEDIO[c.medio]}${c.abonoId ? ' · va en el cierre' : ''}</small></span>
+      <small>${fecha(c.ts)} · ${c.delDia ? 'Efectivo, antes de contar' : MEDIO[c.medio]}${c.abonoId ? ' · va en el cierre' : ''}</small></span>
       <span class="qt ${c.tipo === 'out' ? 'neg' : c.abonoId ? '' : 'pos'}">${c.tipo === 'in' ? '' : '−'}${cop(c.monto)}</span></button>`).join('')
     || '<div class="empty">Sin registros</div>'}`;
 }
@@ -437,7 +437,7 @@ function pagoSheet(tipo, c) {
   openSheet(`<h2>${c ? 'Editar' : 'Nuevo'} ${tipo === 'in' ? 'ingreso' : 'gasto'}</h2><form data-form="pago" data-id="${c?.id || ''}" data-tipo="${tipo}">
     <label>Monto (COP)<input name="monto" inputmode="numeric" autocomplete="off" value="${c ? txt(c.monto) : ''}" required></label>
     ${tipo === 'in' ? radios('medio', [['ef', 'Efectivo'], ['cons', 'Consignación']], c?.medio || 'ef')
-      : `<label>¿Con qué se pagó?</label>${radios('medio', ORIGEN, !c || c.delDia ? 'efd' : c.medio)}`}
+      : `<label>¿Con qué se pagó?</label>${radios('medio', ORIGEN, c && (c.delDia ? 'efd' : c.medio))}`}
     <label>Concepto<input name="nota" list="notas" value="${esc(c?.nota)}" placeholder="${sugeridas[0]}"></label>
     <datalist id="notas">${sugeridas.map(n => `<option>${n}</option>`).join('')}</datalist>
     <label>Fecha<input name="fecha" type="date" value="${dia(fechaIni)}" required></label>
@@ -715,6 +715,7 @@ const FORM = {
   pago(d, { id, tipo }) {
     const monto = money(d.monto);
     if (!(monto > 0)) return toast('Monto inválido');
+    if (!d.medio) return toast('Elige con qué se pagó');
     const viejo = S.caja.find(c => c.id === id);
     const ts = viejo && dia(viejo.ts) === d.fecha ? viejo.ts : d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
     if (!ts) return toast('Fecha inválida');

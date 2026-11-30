@@ -130,6 +130,7 @@ def body(page, ctx, url):
     page.click('[data-act=pago][data-v=out]')
     page.fill('[name=monto]', '380.000')
     page.fill('[name=nota]', 'Carnes')
+    page.click('label.chip:has-text("De hoy, antes de contar")')
     check_layout(page, 'gasto')
     save_form(page)
     # vendido = contado + lo pagado con la plata del día (los turnos no se suman)

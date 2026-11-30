@@ -7,7 +7,7 @@ App de inventario para iPhone. Funciona sin internet. Los datos se guardan solo 
 - **Inventario:** productos por categoría, semáforo de stock, entradas, salidas, merma y conteos. Botón *Cargar insumos del negocio* con la lista inicial.
 - **Contar:** todos los productos en una pantalla, con − y ＋. El borrador se guarda solo.
 - **Corregir:** toca un movimiento para cambiarlo o anularlo. Si hubo un conteo posterior, ese conteo manda y el stock actual no cambia.
-- **Caja:** no se anota cada venta. Al final del día se hace el *cierre* (plata contada antes de pagar turnos, sin la base, más los turnos pagados) y se anotan los gastos. Muestra dos ganancias, por día y por mes: vendido menos gastos y turnos, y vendido menos insumos usados (según el inventario) y turnos. «Vendido» es lo contado más lo que se pagó antes de contar con la plata del día.
+- **Caja:** no se anota cada venta. Al final del día se hace el *cierre* (plata contada antes de pagar turnos, sin la base, más los turnos pagados) y se anotan los gastos. Muestra dos ganancias, por día y por mes: vendido menos gastos y turnos, y vendido menos insumos usados (según el inventario) y turnos. «Vendido» es lo contado más lo que se pagó antes de contar con la plata del día; en cada gasto hay que elegir de dónde salió (*De hoy, antes de contar*, *Otro efectivo* o *Consignación*).
 - **Pedido**, **Equipo** (deudas de empleados) y **Gráficas**.
 - **Excel:** exporta inventario y caja en CSV.
 
