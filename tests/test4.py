@@ -458,6 +458,66 @@ def un_gasto_no_se_guarda_con_jornada_futura(page):  # BUG-022
     assert fecha_hoja(page) == '2026-11-10'
 
 
+def reloj(page, d, h, m=0):
+    page.clock.set_system_time(datetime.datetime(2026, 11, d, h, m, tzinfo=BOGOTA))
+
+
+@caso
+def la_jornada_cambia_a_las_cinco(page):  # EVA-014
+    for h, m, esperada in ((4, 59, '2026-11-10'), (5, 0, '2026-11-11')):
+        reloj(page, 11, h, m)
+        assert page.evaluate('jornada(Date.now())') == esperada
+
+
+@caso
+def gasto_y_abono_pasada_la_medianoche(page):  # EVA-014
+    ev = page.evaluate
+    tab(page, 'caja')
+    reloj(page, 11, 0, 30)
+    page.click('[data-act=pago][data-v=out]')
+    assert fecha_hoja(page) == '2026-11-10'
+    page.fill('#sheet [name=monto]', '7000')
+    page.click('#sheet label.chip:has([value=efd])')
+    save_form(page)
+    ev("""S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' })""")
+    assert ev('S.caja.map(c => jornada(c.ts))') == ['2026-11-10', '2026-11-10']
+    assert ev("[enPeriodo('2026-11-10').length, enPeriodo('2026-11-11').length]") == [2, 0]
+
+
+@caso
+def mover_un_cierre_conserva_como_se_conto(page):  # EVA-014
+    ev = page.evaluate
+    ev('S.contarDespues = true')
+    tab(page, 'caja')
+    cierre(page, '70000', turnos='30000')
+    ev('S.contarDespues = false')
+    page.click('[data-act=cierre]')
+    poner_fecha(page, '2026-11-09')
+    page.once('dialog', lambda d: d.accept())
+    save_form(page)
+    assert ev('S.caja.map(c => [dia(c.ts), c.despues])') == [['2026-11-09', True]] * 2
+    assert ev('venta(S.caja)') == 100000
+
+
+@caso
+def restaurar_una_copia_sin_el_ajuste_de_conteo(page):  # EVA-014
+    ev = page.evaluate
+    ev('S.contarDespues = true')
+    tab(page, 'aj')
+    page.once('dialog', lambda d: d.accept())
+    page.set_input_files('#imp', files=[{'name': 'inventario.json', 'mimeType': 'application/json',
+                                         'buffer': b'{"productos":[],"movs":[],"emp":[],"caja":[]}'}])
+    page.wait_for_selector('.pad')
+    pin(page)
+    page.wait_for_selector('.tabbar')
+    assert ev('S.contarDespues') is False
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert page.input_value('#sheet [name=despues]:checked') == ''
+    cerrar_hoja(page)
+
+
 # --- fin ---
 
 
