@@ -1,3 +1,4 @@
 tests/shots/
 __pycache__/
 .claude/
+inventario.json
