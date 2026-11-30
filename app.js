@@ -516,8 +516,8 @@ const csv = rows => '﻿' + rows.map(r => r.map(v => {
 
 const csvInv = () => csv([['Producto', 'Categoría', 'Unidad', 'Stock', 'Mínimo', 'Costo', 'Valor', 'Estado'],
   ...[...S.productos].sort(porCat).map(p => [p.nombre, p.cat, p.unidad, p.stock, p.min, p.costo, r3(p.stock * p.costo), stTxt[st(p)]])]);
-const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto', 'Pagado antes de contar'],
-  ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto, c.tipo === 'out' ? (c.delDia ? 'Sí' : 'No') : ''])]);
+const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto', 'Pagado antes de contar', 'Cuenta como vendido'],
+  ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto, c.tipo === 'out' ? (c.delDia ? 'Sí' : 'No') : '', venta([c])])]);
 
 // ---------- abonos ligados a Caja ----------
 // Si el pago de Caja viene de un abono, refleja el cambio (o su eliminación: null) en la deuda del empleado.

@@ -236,6 +236,22 @@ def la_ganancia_sobre_lo_usado_explica_cuando_se_descuenta(page):  # EVA-009
     shot(page, '17-caja-notas')
 
 
+@caso
+def csv_de_caja_suma_lo_vendido(page):  # BUG-017
+    filas = page.evaluate("""() => {
+        S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' });
+        FORM.cierre({ ef: '100000', cons: '30000', turnos: '40000', fecha: dia(Date.now()) }, {});
+        FORM.pago({ monto: '5000', medio: 'efd', nota: 'Pan', fecha: dia(Date.now()) }, { tipo: 'out' });
+        FORM.pago({ monto: '7000', medio: 'ef', nota: 'Gas', fecha: dia(Date.now()) }, { tipo: 'out' });
+        return csvCaja().slice(1).split('\\r\\n').map(f => f.split(';'));
+    }""")
+    assert filas[0][-1] == 'Cuenta como vendido', filas[0]
+    cuenta = {f[3]: f[-1] for f in filas[1:] if f[2] == 'Efectivo'}
+    assert cuenta == {'Abono Ana': '0', 'Cierre del día': '100000', 'Turnos del día': '0', 'Pan': '5000', 'Gas': '0'}, cuenta
+    assert sum(int(f[-1]) for f in filas[1:]) == page.evaluate('venta(S.caja)') == 135000
+
+
 # --- fin ---
 
 
