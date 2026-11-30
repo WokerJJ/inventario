@@ -352,7 +352,7 @@ function prodSheet(id) {
     <button data-act="mov" data-t="MERMA" data-id="${id}">Merma</button>
     <button data-act="mov" data-t="AJUSTE" data-id="${id}">Contar</button></div>
     <h3>Movimientos <small>(toca uno para corregirlo)</small></h3>${h.map(m => `<button class="li" data-act="editm" data-id="${m.id}">
-    <span>${fecha(m.ts)} · ${TIPO[m.t]}${m.motivo ? ' · ' + esc(m.motivo) : ''}</span><b>${m.c > 0 ? '+' : ''}${qty(m.c)} ✎</b></button>`).join('') || '<p class="meta">Sin movimientos</p>'}
+    <span>${diaCorto(jornada(m.ts))} · ${TIPO[m.t]}${m.motivo ? ' · ' + esc(m.motivo) : ''}</span><b>${m.c > 0 ? '+' : ''}${qty(m.c)} ✎</b></button>`).join('') || '<p class="meta">Sin movimientos</p>'}
     <div class="grid"><button data-act="editp" data-id="${id}">Editar producto</button><button class="danger" data-act="delp" data-id="${id}">Eliminar</button></div>`, false);
 }
 
@@ -383,7 +383,7 @@ function reheredar(m, nuevo) {
 function editMovSheet(mid) {
   const m = S.movs.find(x => x.id === mid), p = byId(m.pid);
   const val = m.t === 'AJUSTE' ? despues(m).stock : Math.abs(m.c);
-  openSheet(`<h2>Corregir ${TIPO[m.t].toLowerCase()}</h2><p class="meta">${esc(p.nombre)} · ${fecha(m.ts)}</p><form data-form="editm" data-id="${mid}">
+  openSheet(`<h2>Corregir ${TIPO[m.t].toLowerCase()}</h2><p class="meta">${esc(p.nombre)} · ${diaCorto(jornada(m.ts))}</p><form data-form="editm" data-id="${mid}">
     <label>${m.t === 'AJUSTE' ? 'Cantidad contada' : 'Cantidad'} (${esc(p.unidad)})<input name="cant" inputmode="decimal" autocomplete="off" value="${txt(val)}" required></label>
     ${m.t === 'ENTRADA' ? `<label>Costo por ${esc(p.unidad)}<input name="costo" inputmode="numeric" value="${m.costo ? txt(m.costo) : ''}"></label>` : ''}
     ${m.t === 'MERMA' ? radios('motivo', MOTIVOS.map(x => [x, x]), m.motivo) : ''}
@@ -426,7 +426,7 @@ function empSheet(id) {
   openSheet(`<h2>${esc(e.nombre)}</h2><p class="meta">Debe: <b class="${e.saldo > 0 ? 'neg' : ''}">${cop(e.saldo)}</b></p>
     <div class="grid"><button class="pri" data-act="cta" data-s="mas" data-id="${id}">＋ Suma deuda</button>
     <button data-act="cta" data-s="ab" data-id="${id}">Abono</button></div><h3>Historial</h3>
-    ${[...e.h].reverse().slice(0, 10).map(x => `<div class="li"><span>${fecha(x.ts)}${x.medio ? ' · ' + MEDIO[x.medio] : ''}${x.nota ? ' · ' + esc(x.nota) : ''}</span><b>${cop(x.monto)}</b></div>`).join('') || '<p class="meta">Sin movimientos</p>'}
+    ${[...e.h].reverse().slice(0, 10).map(x => `<div class="li"><span>${diaCorto(jornada(x.ts))}${x.medio ? ' · ' + MEDIO[x.medio] : ''}${x.nota ? ' · ' + esc(x.nota) : ''}</span><b>${cop(x.monto)}</b></div>`).join('') || '<p class="meta">Sin movimientos</p>'}
     <button class="danger wide" data-act="dele" data-id="${id}">Eliminar empleado</button>`, false);
 }
 
@@ -435,9 +435,12 @@ function cierreSheet(f, aviso) {
   const L = S.caja.filter(c => c.cierre && jornada(c.ts) === f);
   const val = fn => { const c = L.find(fn); return c ? txt(c.monto) : ''; };
   const despues = L.length ? L.some(c => c.despues) : S.contarDespues;
+  // De madrugada "hoy" todavía es ayer: se dice para que no sorprenda la fecha.
+  const madrugada = new Date().getHours() < CORTE;
   const campo = (name, label, v, extra = '') => `<label>${label}<input name="${name}" inputmode="numeric" autocomplete="off" value="${v}" ${extra}></label>`;
   openSheet(`<h2>Cierre del día</h2><p class="meta">Cuenta la plata sin la base. Domicilios y abonos van incluidos.</p><form data-form="cierre" data-orig="${L.length ? f : ''}">
     ${aviso ? `<div class="warn" role="status"><span>${aviso}</span></div>` : ''}
+    ${madrugada ? `<p class="meta" id="ayer" ${f === jornada(Date.now()) ? '' : 'hidden'}>Todavía no son las ${CORTE} a. m.: este cierre cuenta para ayer, ${diaCorto(jornada(Date.now()))}.</p>` : ''}
     <label>¿Cuándo contaste la plata?</label>${radios('despues', CONTEO, despues ? '1' : '')}
     ${campo('ef', 'Efectivo contado', val(c => c.tipo === 'in' && c.medio === 'ef'), 'required')}
     ${campo('cons', 'Consignaciones (opcional)', val(c => c.tipo === 'in' && c.medio === 'cons'))}
@@ -810,6 +813,8 @@ document.addEventListener('change', async e => {
       return cierreSheet(f, `El ${diaCorto(f)} ya tenía un cierre. Estos son sus datos guardados.`);
     const borrar = $('#sheet [data-act=delcierre]'); // solo se ofrece eliminar la fecha que se está viendo
     if (borrar) borrar.hidden = f !== orig;
+    const ayer = $('#ayer');
+    if (ayer) ayer.hidden = f !== jornada(Date.now());
   }
   if (e.target.id !== 'imp') return;
   try {

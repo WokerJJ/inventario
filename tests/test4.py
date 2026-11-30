@@ -403,6 +403,37 @@ def el_cierre_permite_elegir_cuando_se_conto(page):  # BUG-019 / EVA-012
     assert elegido() == '1'
 
 
+@caso
+def las_pantallas_muestran_la_fecha_de_la_jornada(page):  # BUG-021 / EVA-013
+    ev = page.evaluate
+    con_pan(page)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    mov(page, 'SALIDA', '2')
+    ev("""S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' })""")
+    ayer, hoy = corta(page, 10), corta(page, 11)
+    for abrir in ("prodSheet('p1')", 'editMovSheet(S.movs[0].id)', "empSheet('e1')"):
+        ev(abrir)
+        texto = page.inner_text('#sheet')
+        assert ayer in texto and hoy not in texto, (abrir, texto)
+        cerrar_hoja(page)
+    tab(page, 'caja')
+    aviso = page.locator('#sheet #ayer')
+    page.click('[data-act=cierre]')
+    assert aviso.is_visible() and 'ayer' in aviso.inner_text() and ayer in aviso.inner_text()
+    check_layout(page, 'cierre de madrugada')
+    shot(page, '19-cierre-madrugada')
+    # al elegir otra fecha el aviso ya no aplica
+    poner_fecha(page, '2026-11-09')
+    assert aviso.is_hidden()
+    poner_fecha(page, '2026-11-10')
+    assert aviso.is_visible()
+    cerrar_hoja(page)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 5, 0, tzinfo=BOGOTA))
+    page.click('[data-act=cierre]')
+    assert aviso.count() == 0
+
+
 # --- fin ---
 
 
