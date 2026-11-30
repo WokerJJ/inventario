@@ -430,6 +430,17 @@ const csvInv = () => csv([['Producto', 'Categoría', 'Unidad', 'Stock', 'Mínimo
 const csvCaja = () => csv([['Fecha', 'Tipo', 'Medio', 'Concepto', 'Monto'],
   ...[...S.caja].sort((a, b) => a.ts - b.ts).map(c => [dia(c.ts), c.tipo === 'in' ? 'Ingreso' : 'Gasto', MEDIO[c.medio], c.nota, c.monto])]);
 
+// ---------- abonos ligados a Caja ----------
+// Si el pago de Caja viene de un abono, refleja el cambio (o su eliminación: null) en la deuda del empleado.
+function ajustarAbono(c, nuevo) {
+  const e = c.abonoId && S.emp.find(x => x.id === c.empId), x = e && e.h.find(h => h.id === c.abonoId);
+  if (!x) return;
+  const monto = nuevo ? -nuevo.monto : 0;
+  e.saldo = r3(e.saldo + monto - x.monto);
+  if (nuevo) Object.assign(x, { monto, medio: nuevo.medio, ts: nuevo.ts });
+  else e.h = e.h.filter(h => h !== x);
+}
+
 // ---------- acciones (clicks) ----------
 const ACT = {
   k({ v }) { if (pinBuf.length < 6) { pinBuf += v; render(); } },
@@ -515,7 +526,9 @@ const ACT = {
   },
   pago({ v }) { pagoSheet(v); },
   editc({ id }) { const c = S.caja.find(x => x.id === id); pagoSheet(c.tipo, c); },
-  delc({ id }) { undoable('Pago eliminado', () => { S.caja = S.caja.filter(c => c.id !== id); }); },
+  delc({ id }) {
+    undoable('Pago eliminado', () => { ajustarAbono(S.caja.find(c => c.id === id), null); S.caja = S.caja.filter(c => c.id !== id); });
+  },
   newe() { openSheet('<h2>Nuevo empleado</h2><form data-form="emp"><label>Nombre<input name="nombre" required></label><button class="pri">Guardar</button></form>'); },
   emp({ id }) { empSheet(id); },
   cta({ id, s }) {
@@ -596,9 +609,10 @@ const FORM = {
     const viejo = S.caja.find(c => c.id === id);
     const ts = viejo && dia(viejo.ts) === d.fecha ? viejo.ts : d.fecha === dia(Date.now()) ? Date.now() : new Date(d.fecha + 'T12:00').getTime();
     if (!ts) return toast('Fecha inválida');
-    const o = { ts, tipo, medio: d.medio, monto, nota: d.nota.trim() };
-    if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
+    const o = { ts, tipo: viejo?.abonoId ? 'in' : tipo, medio: d.medio, monto, nota: d.nota.trim() };
     mes = dia(ts).slice(0, 7);
+    if (viejo?.abonoId) return undoable('Guardado', () => { ajustarAbono(viejo, o); Object.assign(viejo, o); });
+    if (viejo) Object.assign(viejo, o); else S.caja.push({ id: uid(), ...o });
     guardar(); toast('Guardado');
   },
   emp(d) {
@@ -611,9 +625,10 @@ const FORM = {
     if (!(m > 0)) return toast('Monto inválido');
     undoable('Guardado', () => {
       const e = byId(id), delta = s === 'mas' ? m : -m, ts = Date.now();
-      e.saldo = r3(e.saldo + delta); e.h.push({ ts, monto: delta, medio: d.medio, nota: d.nota.trim() });
       // Un abono en efectivo o consignación es plata que entra; el descuento de nómina no.
-      if (d.medio === 'ef' || d.medio === 'cons') S.caja.push({ id: uid(), ts, tipo: 'in', medio: d.medio, monto: m, nota: `Abono ${e.nombre}` });
+      const enCaja = d.medio === 'ef' || d.medio === 'cons', abonoId = uid();
+      e.saldo = r3(e.saldo + delta); e.h.push({ id: abonoId, ts, monto: delta, medio: d.medio, nota: d.nota.trim() });
+      if (enCaja) S.caja.push({ id: uid(), ts, tipo: 'in', medio: d.medio, monto: m, nota: `Abono ${e.nombre}`, abonoId, empId: id });
     });
   },
   async chpin(d) {

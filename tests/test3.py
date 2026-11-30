@@ -34,6 +34,33 @@ def restaurar_conserva_pin_actual(page):  # BUG-001
     page.wait_for_selector('.tabbar')
 
 
+@caso
+def abono_ligado_a_caja(page):  # BUG-002 / EVA-001
+    ev = page.evaluate
+    ev("""() => { S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20.000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' }); }""")
+    foto = "[S.emp[0] && S.emp[0].saldo, S.emp[0] && S.emp[0].h.map(x => x.monto), S.caja.map(c => [c.tipo, c.monto])]"
+    inicial = [30000, [-20000], [['in', 20000]]]
+    assert ev(foto) == inicial
+
+    # editar el pago ajusta la deuda, sigue siendo ingreso y se puede deshacer
+    ev("FORM.pago({ monto: '15.000', medio: 'cons', nota: 'Abono Ana', fecha: dia(Date.now()) }, { id: S.caja[0].id, tipo: 'out' })")
+    assert ev(foto) == [35000, [-15000], [['in', 15000]]]
+    assert ev('S.emp[0].h[0].medio') == 'cons'
+    page.click('#undo')
+    assert ev(foto) == inicial
+
+    # eliminarlo devuelve la deuda; deshacer restaura ambos
+    ev("ACT.delc({ id: S.caja[0].id })")
+    assert ev(foto) == [50000, [], []]
+    page.click('#undo')
+    assert ev(foto) == inicial
+
+    # sin empleado solo cambia la Caja
+    ev("S.emp = []; ACT.delc({ id: S.caja[0].id })")
+    assert ev('[S.emp.length, S.caja.length]') == [0, 0]
+
+
 # --- fin ---
 
 
