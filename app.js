@@ -291,6 +291,7 @@ function eqView() {
 }
 
 const ajView = () => `<h3>Copia de seguridad</h3><p class="meta">${S.lastBackup ? 'Última copia: ' + fecha(S.lastBackup) : 'Aún no has guardado ninguna copia.'}</p>
+  <p class="meta"><small>${isIOS ? 'En Archivos, guárdala siempre en la misma carpeta y elige «Reemplazar»: queda un solo archivo.' : 'Se guarda en Descargas como inventario.json. Este navegador no reemplaza solo: borra las copias viejas.'}</small></p>
   <div class="grid"><button class="pri" data-act="exp">Guardar copia</button><button data-act="imp">Restaurar copia</button></div>
   <input id="imp" type="file" accept="application/json,.json" hidden>
   <h3>Para Excel (CSV)</h3><div class="grid"><button data-act="csvinv">Inventario</button><button data-act="csvcaja">Caja</button></div>
@@ -515,16 +516,17 @@ function chartSheet(k) {
 }
 
 // ---------- archivos ----------
-// Devuelve true solo si el archivo salió (en iOS el usuario puede cancelar la hoja de compartir).
+// Devuelve 'compartido', 'descargado' o false (el usuario cerró la hoja de compartir).
 async function saveFile(name, type, content) {
   const f = new File([content], name, { type });
-  if (navigator.canShare?.({ files: [f] })) {
-    try { await navigator.share({ files: [f] }); return true; }
-    catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir el archivo'); return false; }
+  // La hoja de compartir solo en iPhone: Chrome y Brave dicen que pueden y luego rechazan los .json.
+  if (isIOS && navigator.canShare?.({ files: [f] })) {
+    try { await navigator.share({ files: [f] }); return 'compartido'; }
+    catch (e) { if (e.name === 'AbortError') return false; } // cualquier otro fallo: se descarga
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  return true;
+  return 'descargado';
 }
 
 // Excel en español usa ";" y coma decimal. El apóstrofo evita que un nombre se ejecute como fórmula.
@@ -675,8 +677,9 @@ const ACT = {
   async exp() {
     const ts = Date.now();
     // Nombre fijo: al "Reemplazar" en Archivos no se acumulan copias.
-    if (!await saveFile('inventario.json', 'application/json', JSON.stringify({ ...S, lastBackup: ts }))) return;
-    S.lastBackup = ts; persist(); render(); toast('Copia guardada');
+    const como = await saveFile('inventario.json', 'application/json', JSON.stringify({ ...S, lastBackup: ts }));
+    if (!como) return;
+    S.lastBackup = ts; persist(); render(); toast(como === 'descargado' ? 'Copia guardada en Descargas' : 'Copia guardada');
   },
   imp() { $('#imp').click(); },
   csvinv() { saveFile('inventario.csv', 'text/csv', csvInv()); },
