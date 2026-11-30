@@ -2,21 +2,30 @@
 /* Inventario — PWA local. Datos en IndexedDB del teléfono, sin servidor. */
 
 // ---------- almacenamiento: todo el estado en una sola clave (atómico) ----------
-const idb = new Promise((ok, no) => {
+let idb; // conexión abierta; null obliga a abrir otra (iOS la cierra a veces en segundo plano)
+const abrir = () => idb ||= new Promise((ok, no) => {
   const r = indexedDB.open('inventario', 1);
   r.onupgradeneeded = () => r.result.createObjectStore('kv');
-  r.onsuccess = () => ok(r.result);
+  r.onsuccess = () => { r.result.onclose = () => { idb = null; }; ok(r.result); };
   r.onerror = () => no(r.error);
 });
-const kv = async (mode, fn) => {
-  const db = await idb;
-  return new Promise((ok, no) => {
-    const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
-    t.oncomplete = () => ok(q?.result);
-    t.onerror = t.onabort = () => no(t.error);
-  });
+const kv = async (mode, fn, reintento) => {
+  try {
+    const db = await abrir();
+    return await new Promise((ok, no) => {
+      const t = db.transaction('kv', mode), q = fn(t.objectStore('kv'));
+      t.oncomplete = () => ok(q?.result);
+      t.onerror = t.onabort = () => no(t.error);
+    });
+  } catch (e) {
+    // Conexión perdida (una transacción cortada puede llegar sin error o como AbortError): un solo reintento.
+    if (reintento || (e && !['InvalidStateError', 'UnknownError', 'AbortError'].includes(e.name))) throw e;
+    idb = null;
+    return kv(mode, fn, true);
+  }
 };
-const persist = () => kv('readwrite', s => s.put(S, 'state')).catch(() => toast('⚠ No se pudo guardar'));
+const persist = () => kv('readwrite', s => s.put(S, 'state'))
+  .catch(() => toast('⚠ No se pudo guardar. No cierres la app.', null, true));
 
 // ---------- utilidades ----------
 const $ = s => document.querySelector(s);
@@ -237,12 +246,13 @@ async function storInfo() {
 // ---------- hojas (modales) y avisos ----------
 let tt;
 const hideToast = () => { $('#toast').hidden = true; };
-function toast(msg, undo) {
-  const t = $('#toast');
-  t.innerHTML = esc(msg) + (undo ? '<button id="undo">Deshacer</button>' : '');
+// Un aviso "fijo" no se quita solo: espera a que lo toquen.
+function toast(msg, undo, fijo) {
+  const t = $('#toast'), boton = fijo ? 'Entendido' : undo && 'Deshacer';
+  t.innerHTML = esc(msg) + (boton ? `<button id="undo">${boton}</button>` : '');
   t.hidden = false;
-  if (undo) $('#undo').onclick = () => { hideToast(); undo(); };
-  clearTimeout(tt); tt = setTimeout(hideToast, undo ? 5000 : 2500);
+  if (boton) $('#undo').onclick = () => { hideToast(); undo?.(); };
+  clearTimeout(tt); if (!fijo) tt = setTimeout(hideToast, undo ? 5000 : 2500);
 }
 
 function openSheet(h, focus = true) {
@@ -662,7 +672,7 @@ document.addEventListener('change', async e => {
     if (![d.productos, d.movs, d.emp, d.caja ?? []].every(Array.isArray)) throw 0;
     if (!confirm('¿Reemplazar todos los datos actuales con esta copia?')) return;
     const { pin, fails, lockUntil } = S; // el PIN y sus bloqueos son de este teléfono, no de la copia
-    S = { ...EMPTY(), ...d, pin, fails, lockUntil }; S.since ||= Date.now(); await persist(); lock();
+    S = { ...EMPTY(), ...d, pin, fails, lockUntil }; S.since ||= Date.now(); lock(); await persist();
   } catch { toast('Archivo inválido'); }
 });
 document.addEventListener('visibilitychange', () => {

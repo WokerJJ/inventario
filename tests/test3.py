@@ -61,6 +61,27 @@ def abono_ligado_a_caja(page):  # BUG-002 / EVA-001
     assert ev('[S.emp.length, S.caja.length]') == [0, 0]
 
 
+@caso
+def reconecta_indexeddb(page):  # BUG-003
+    ev = page.evaluate
+    guardados = "kv('readonly', s => s.get('state')).then(x => x.emp.map(e => e.nombre))"
+    # conexión cerrada (iOS al volver de segundo plano): se reabre y se guarda
+    ev("async () => { (await idb).close(); S.emp.push({ id: 'b', nombre: 'Beto', saldo: 0, h: [] }); await persist(); }")
+    assert ev(guardados) == ['Beto']
+    # aviso de cierre del navegador: la siguiente operación usa una conexión nueva
+    assert ev("async () => { const a = await idb; a.dispatchEvent(new Event('close')); await kv('readonly', s => s.get('state')); return a !== await idb; }")
+    # si sigue fallando: un solo reintento y el aviso se queda hasta que lo toquen
+    ev("""async () => { window.tx = IDBDatabase.prototype.transaction; window.intentos = 0;
+        IDBDatabase.prototype.transaction = () => { intentos++; throw new DOMException('x', 'UnknownError'); };
+        await persist(); }""")
+    page.wait_for_timeout(3000)
+    assert ev('intentos') == 2
+    assert page.is_visible('#toast') and 'No se pudo guardar' in page.inner_text('#toast')
+    ev('() => { IDBDatabase.prototype.transaction = window.tx; }')
+    page.click('#toast button')
+    assert page.is_hidden('#toast')
+
+
 # --- fin ---
 
 
