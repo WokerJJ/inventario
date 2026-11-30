@@ -90,7 +90,7 @@ const SEED = [
 ];
 
 const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0 });
-let S, view = 'inv', q = '', cat = '', counting = false, periodo = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
+let S, view = 'inv', q = '', cat = '', counting = false, periodo = '', hoyVisto = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
 
 const low = p => p.min > 0 && p.stock <= p.min;
 const sug = p => Math.max(0, r3(p.min * 2 - p.stock));
@@ -215,6 +215,15 @@ function pedView() {
     + `<p class="meta">Costo estimado: ${cop(total)}</p><button class="pri wide" data-act="share">Compartir lista</button>`;
 }
 
+// Si cambió el día (la app quedó abierta), la fecha que se estaba mirando ya no vale: se vuelve a hoy.
+function alDia() {
+  const hoy = dia(Date.now());
+  if (hoy === hoyVisto) return false;
+  hoyVisto = hoy; periodo = '';
+  return true;
+}
+const diaCorto = d => fecha(new Date(d + 'T12:00')); // para 'AAAA-MM-DD'
+
 const enPeriodo = pre => S.caja.filter(c => dia(c.ts).startsWith(pre));
 const total = (L, tipo, medio) => suma(L.filter(c => c.tipo === tipo && (!medio || c.medio === medio)), c => c.monto);
 /* El jefe no anota cada venta: cuenta la plata al cierre. Ahí ya van domicilios y abonos
@@ -228,9 +237,11 @@ const titulo = p => new Date((p.length > 7 ? p : p + '-15') + 'T12:00')
   .toLocaleDateString('es-CO', p.length > 7 ? { weekday: 'long', day: 'numeric', month: 'long' } : { month: 'long', year: 'numeric' });
 
 function cajaView() {
-  periodo ||= dia(Date.now());
+  alDia(); periodo ||= hoyVisto;
   const porDia = periodo.length > 7, L = enPeriodo(periodo).sort((a, b) => b.ts - a.ts), U = usado(periodo);
   const cerrado = L.some(c => c.cierre);
+  // Los botones dicen la fecha cuando no es hoy. Un día futuro no se puede cerrar: el cierre es el de hoy.
+  const otro = porDia && periodo !== hoyVisto ? 'del ' + diaCorto(periodo) : '';
   const ventas = venta(L), gastos = total(L, 'out'), insumos = suma(U, m => -m.c * costoDe(m));
   const turnos = suma(L.filter(c => c.turnos), c => c.monto);
   const sinCosto = new Set(U.filter(m => !costoDe(m)).map(m => m.pid)).size;
@@ -241,8 +252,8 @@ function cajaView() {
   return `<div class="chips">${modo('dia', 'Por día', porDia)}${modo('mes', 'Por mes', !porDia)}</div>
     <div class="month"><button data-act="mover" data-d="-1" aria-label="Anterior">‹</button><b>${titulo(periodo)}</b>
     <button data-act="mover" data-d="1" aria-label="Siguiente">›</button></div>
-    <button class="pri wide" data-act="cierre">${porDia && cerrado ? 'Editar cierre del día' : 'Cierre del día'}</button>
-    <button class="wide" data-act="pago" data-v="out">− Anotar gasto</button>
+    <button class="pri wide" data-act="cierre">${porDia && cerrado ? 'Editar cierre' : 'Cierre'} ${otro && periodo < hoyVisto ? otro : 'del día'}</button>
+    <button class="wide" data-act="pago" data-v="out">− Anotar gasto ${otro}</button>
     <div class="sum">${caja('Vendido', 'pos', ventas, venta(L, 'ef'), venta(L, 'cons'))}${caja('Gastos', 'neg', gastos, total(L, 'out', 'ef'), total(L, 'out', 'cons'))}</div>
     ${porDia && !cerrado ? '<p class="meta">Falta el cierre de este día: las ganancias aún no están completas.</p>' : ''}
     ${gana('Ganancia con gastos', ventas - gastos, 'Vendido menos gastos y turnos.')}
@@ -590,9 +601,9 @@ const ACT = {
     if (porDia) x.setDate(x.getDate() + Number(d)); else x.setMonth(x.getMonth() + Number(d));
     periodo = dia(x).slice(0, periodo.length); render();
   },
-  cierre() { cierreSheet(periodo.length > 7 && periodo <= dia(Date.now()) ? periodo : dia(Date.now())); },
+  cierre() { if (alDia()) render(); cierreSheet(periodo.length > 7 && periodo <= dia(Date.now()) ? periodo : dia(Date.now())); },
   delcierre({ v }) { undoable('Cierre eliminado', () => { S.caja = S.caja.filter(c => !(c.cierre && dia(c.ts) === v)); }); },
-  pago({ v }) { pagoSheet(v); },
+  pago({ v }) { if (alDia()) render(); pagoSheet(v); },
   editc({ id }) { const c = S.caja.find(x => x.id === id); c.cierre ? cierreSheet(dia(c.ts)) : pagoSheet(c.tipo, c); },
   delc({ id }) {
     undoable('Pago eliminado', () => { ajustarAbono(S.caja.find(c => c.id === id), null); S.caja = S.caja.filter(c => c.id !== id); });
@@ -733,7 +744,7 @@ const FORM = {
 };
 
 // ---------- eventos ----------
-function lock() { locked = true; pinBuf = ''; closeSheet(); hideToast(); render(); }
+function lock() { locked = true; pinBuf = ''; periodo = ''; closeSheet(); hideToast(); render(); }
 
 document.addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
