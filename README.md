@@ -7,7 +7,9 @@ App de inventario para iPhone. Funciona sin internet. Los datos se guardan solo 
 - **Inventario:** productos por categoría, semáforo de stock, entradas, salidas, merma y conteos. Botón *Cargar insumos del negocio* con la lista inicial.
 - **Contar:** todos los productos en una pantalla, con − y ＋. El borrador se guarda solo.
 - **Corregir:** toca un movimiento para cambiarlo o anularlo. Si hubo un conteo posterior, ese conteo manda y el stock actual no cambia.
-- **Caja:** no se anota cada venta. Al final del día se hace el *cierre* (plata contada antes de pagar turnos, sin la base, más los turnos pagados) y se anotan los gastos. Muestra dos ganancias, por día y por mes: vendido menos gastos y turnos, y vendido menos insumos usados (según el inventario) y turnos. «Vendido» es lo contado más lo que se pagó antes de contar con la plata del día; en cada gasto hay que elegir de dónde salió (*De hoy, antes de contar*, *Otro efectivo* o *Consignación*).
+- **Caja:** no se anota cada venta. Al final del día se hace el *cierre* (plata contada sin la base, indicando si fue antes o después de pagar los turnos, más los turnos pagados) y se anotan los gastos. Muestra dos ganancias, por día y por mes: vendido menos gastos y turnos, y vendido menos insumos usados (según el inventario) y turnos. «Vendido» es lo contado más lo que se pagó antes de contar con la plata del día (incluidos los turnos, si se contó después de pagarlos); en cada gasto hay que elegir de dónde salió (*De hoy, antes de contar*, *Otro efectivo* o *Consignación*).
+- **Ajustes → Cierre de caja:** elige si la plata se suele contar antes o después de pagar los turnos. Es lo que viene marcado en un cierre nuevo; ahí mismo se puede cambiar, y cada cierre recuerda cómo se contó.
+- **Jornada:** lo anotado antes de las 5 a. m. cuenta para el día anterior.
 - **Pedido**, **Equipo** (deudas de empleados) y **Gráficas**.
 - **Excel:** exporta inventario y caja en CSV.
 

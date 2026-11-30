@@ -19,7 +19,7 @@ def hora(d, h=20):
 
 def limpiar(page):
     page.clock.set_system_time(hora(10))
-    page.evaluate("""() => { Object.assign(S, { productos: [], movs: [], emp: [], caja: [], draft: {} });
+    page.evaluate("""() => { Object.assign(S, { productos: [], movs: [], emp: [], caja: [], draft: {}, contarDespues: false });
         counting = false; q = ''; cat = ''; periodo = ''; view = 'inv'; closeSheet(); hideToast(); persist(); render(); }""")
 
 
@@ -322,6 +322,200 @@ def gasto_aparte_gasto_antiguo_y_productos_sin_costo(page):  # EVA-010
     mov(page, 'SALIDA', '1')
     ev('render()')
     assert 'Falta el costo de 1 producto(s).' in page.inner_text('#app')
+
+
+@caso
+def pasada_la_medianoche_sigue_siendo_la_misma_jornada(page):  # BUG-016
+    ev = page.evaluate
+    con_pan(page, costo=1000)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    mov(page, 'SALIDA', '2')
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert fecha_hoja(page) == '2026-11-10'
+    page.fill('#sheet [name=ef]', '50000')
+    save_form(page)
+    assert ev("[jornada(S.caja[0].ts), usado('2026-11-10').length, usado('2026-11-11').length]") == ['2026-11-10', 1, 0]
+    # a las 6 ya es otro día
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 6, 0, tzinfo=BOGOTA))
+    page.click('[data-act=cierre]')
+    assert fecha_hoja(page) == '2026-11-11'
+    cerrar_hoja(page)
+
+
+@caso
+def contar_antes_o_despues_de_pagar_turnos(page):
+    ev = page.evaluate
+    tab(page, 'caja')
+    cierre(page, '100000', '2026-11-08', turnos='30000')  # antes (por defecto)
+    assert ev('venta(S.caja)') == 100000
+    tab(page, 'aj')
+    page.click('[data-act=contar][data-v="1"]')
+    check_layout(page, 'ajuste de conteo')
+    shot(page, '15-ajuste')
+    assert ev('S.contarDespues') is True
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert page.input_value('#sheet [name=despues]:checked') == '1'
+    page.fill('#sheet [name=ef]', '70000')
+    page.fill('#sheet [name=turnos]', '30000')
+    save_form(page)
+    # contado 70.000 después de pagar 30.000 = se vendieron 100.000
+    assert ev("venta(enPeriodo('2026-11-10'))") == 100000
+    # el cierre anterior no cambia, ni siquiera al volver a guardarlo
+    page.click('[data-act=per][data-v=mes]')
+    page.click(f'[data-act=editc]:has-text("{corta(page, 8)}")')
+    assert page.input_value('#sheet [name=despues]:checked') == ''
+    save_form(page)
+    assert ev('venta(S.caja)') == 200000
+
+
+@caso
+def el_cierre_permite_elegir_cuando_se_conto(page):  # BUG-019 / EVA-012
+    ev = page.evaluate
+    tab(page, 'caja')
+    elegido = lambda: ev("document.querySelector('#sheet [name=despues]:checked')?.value ?? null")
+    chip = lambda n: page.click(f'#sheet label.chip:has-text("{n} de pagar turnos")')
+    page.click('[data-act=cierre]')
+    assert page.locator('#sheet label.chip').all_inner_texts() == ['Antes de pagar turnos', 'Después de pagar turnos']
+    assert elegido() == ''
+    assert 'antes de pagar los turnos' not in page.inner_text('#sheet')  # la ayuda no contradice lo elegido
+    chip('Después')
+    check_layout(page, 'cierre con selector')
+    shot(page, '18-cierre-selector')
+    page.fill('#sheet [name=ef]', '70000')
+    page.fill('#sheet [name=turnos]', '30000')
+    save_form(page)
+    assert ev('[venta(S.caja), S.contarDespues]') == [100000, False]  # no cambia el ajuste global
+    # manda lo guardado en el cierre, y se puede corregir
+    page.click('[data-act=cierre]')
+    assert elegido() == '1'
+    chip('Antes')
+    save_form(page)
+    assert ev('venta(S.caja)') == 70000
+    # un cierre nuevo viene con el ajuste global
+    ev('S.contarDespues = true')
+    page.click('[data-act=cierre]')
+    assert elegido() == ''
+    cerrar_hoja(page)
+    page.click('[data-act=mover][data-d="-1"]')
+    page.click('[data-act=cierre]')
+    assert elegido() == '1'
+
+
+@caso
+def las_pantallas_muestran_la_fecha_de_la_jornada(page):  # BUG-021 / EVA-013
+    ev = page.evaluate
+    con_pan(page)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    mov(page, 'SALIDA', '2')
+    ev("""S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' })""")
+    ayer, hoy = corta(page, 10), corta(page, 11)
+    for abrir in ("prodSheet('p1')", 'editMovSheet(S.movs[0].id)', "empSheet('e1')"):
+        ev(abrir)
+        texto = page.inner_text('#sheet')
+        assert ayer in texto and hoy not in texto, (abrir, texto)
+        cerrar_hoja(page)
+    tab(page, 'caja')
+    aviso = page.locator('#sheet #ayer')
+    page.click('[data-act=cierre]')
+    assert aviso.is_visible() and 'ayer' in aviso.inner_text() and ayer in aviso.inner_text()
+    check_layout(page, 'cierre de madrugada')
+    shot(page, '19-cierre-madrugada')
+    # al elegir otra fecha el aviso ya no aplica
+    poner_fecha(page, '2026-11-09')
+    assert aviso.is_hidden()
+    poner_fecha(page, '2026-11-10')
+    assert aviso.is_visible()
+    cerrar_hoja(page)
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 5, 0, tzinfo=BOGOTA))
+    page.click('[data-act=cierre]')
+    assert aviso.count() == 0
+
+
+@caso
+def un_gasto_no_se_guarda_con_jornada_futura(page):  # BUG-022
+    ev = page.evaluate
+    tab(page, 'caja')
+    boton = '[data-act=pago][data-v=out]'
+    # de madrugada la fecha del calendario (11) todavía es futura: la jornada es el 10
+    page.clock.set_system_time(datetime.datetime(2026, 11, 11, 0, 30, tzinfo=BOGOTA))
+    page.click(boton)
+    assert page.get_attribute('#sheet [name=fecha]', 'max') == '2026-11-10'
+    page.fill('#sheet [name=monto]', '500')
+    page.click('#sheet label.chip:has([value=ef])')
+    page.fill('#sheet [name=fecha]', '2026-11-11')
+    save_form(page)  # el campo no deja enviarlo
+    assert ev('S.caja.length') == 0
+    ev("FORM.pago({ monto: '500', medio: 'ef', nota: '', fecha: '2026-11-11' }, { id: '', tipo: 'out' })")
+    assert ev('S.caja.length') == 0 and 'Fecha inválida' in page.inner_text('#toast')
+    cerrar_hoja(page)
+    # mirando un día futuro, el gasto es el de hoy: ni el botón ni el campo proponen esa fecha
+    page.click('[data-act=mover][data-d="1"]')
+    assert page.inner_text(boton) == '− Anotar gasto'
+    page.click(boton)
+    assert fecha_hoja(page) == '2026-11-10'
+
+
+def reloj(page, d, h, m=0):
+    page.clock.set_system_time(datetime.datetime(2026, 11, d, h, m, tzinfo=BOGOTA))
+
+
+@caso
+def la_jornada_cambia_a_las_cinco(page):  # EVA-014
+    for h, m, esperada in ((4, 59, '2026-11-10'), (5, 0, '2026-11-11')):
+        reloj(page, 11, h, m)
+        assert page.evaluate('jornada(Date.now())') == esperada
+
+
+@caso
+def gasto_y_abono_pasada_la_medianoche(page):  # EVA-014
+    ev = page.evaluate
+    tab(page, 'caja')
+    reloj(page, 11, 0, 30)
+    page.click('[data-act=pago][data-v=out]')
+    assert fecha_hoja(page) == '2026-11-10'
+    page.fill('#sheet [name=monto]', '7000')
+    page.click('#sheet label.chip:has([value=efd])')
+    save_form(page)
+    ev("""S.emp.push({ id: 'e1', nombre: 'Ana', saldo: 50000, h: [] });
+        FORM.cuenta({ monto: '20000', medio: 'ef', nota: '' }, { id: 'e1', s: 'ab' })""")
+    assert ev('S.caja.map(c => jornada(c.ts))') == ['2026-11-10', '2026-11-10']
+    assert ev("[enPeriodo('2026-11-10').length, enPeriodo('2026-11-11').length]") == [2, 0]
+
+
+@caso
+def mover_un_cierre_conserva_como_se_conto(page):  # EVA-014
+    ev = page.evaluate
+    ev('S.contarDespues = true')
+    tab(page, 'caja')
+    cierre(page, '70000', turnos='30000')
+    ev('S.contarDespues = false')
+    page.click('[data-act=cierre]')
+    poner_fecha(page, '2026-11-09')
+    page.once('dialog', lambda d: d.accept())
+    save_form(page)
+    assert ev('S.caja.map(c => [dia(c.ts), c.despues])') == [['2026-11-09', True]] * 2
+    assert ev('venta(S.caja)') == 100000
+
+
+@caso
+def restaurar_una_copia_sin_el_ajuste_de_conteo(page):  # EVA-014
+    ev = page.evaluate
+    ev('S.contarDespues = true')
+    tab(page, 'aj')
+    page.once('dialog', lambda d: d.accept())
+    page.set_input_files('#imp', files=[{'name': 'inventario.json', 'mimeType': 'application/json',
+                                         'buffer': b'{"productos":[],"movs":[],"emp":[],"caja":[]}'}])
+    page.wait_for_selector('.pad')
+    pin(page)
+    page.wait_for_selector('.tabbar')
+    assert ev('S.contarDespues') is False
+    tab(page, 'caja')
+    page.click('[data-act=cierre]')
+    assert page.input_value('#sheet [name=despues]:checked') == ''
+    cerrar_hoja(page)
 
 
 # --- fin ---
