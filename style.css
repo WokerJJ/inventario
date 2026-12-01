@@ -127,3 +127,5 @@ body::after{content:"";position:fixed;top:0;left:0;right:0;height:env(safe-area-
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.glass,#toast{background:var(--card2)}}
 @media (prefers-reduced-transparency:reduce){.glass,#toast{-webkit-backdrop-filter:none;backdrop-filter:none;background:var(--card2)}button.fab{background:var(--pri)}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+
+.qin{display:flex;align-items:center;gap:6px;flex:none}.qin input{width:80px;margin:0;padding:0 4px;text-align:center;font-weight:600;font-size:19px}.qin small{min-width:36px;color:var(--mut,inherit)}

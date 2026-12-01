@@ -180,6 +180,12 @@ def body(page, ctx, url):
     tab(page, 'ped')
     assert 'Coca-Cola 3 L' in page.inner_text('#app')
     check_layout(page, 'pedido')
+    inp = page.locator('[data-ped]').first
+    sugerida = inp.input_value()
+    inp.fill('7')
+    assert '7' in page.evaluate("JSON.stringify(S.pedido)"), 'cantidad editada no quedó guardada'
+    inp.fill('')
+    assert page.evaluate("Object.keys(S.pedido).length") == 0, 'vaciar debe volver a la sugerida'
     shot(page, '10-pedido')
 
     # ajustes: CSV y copia
