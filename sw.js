@@ -1,5 +1,5 @@
 // Cache-first con actualización en segundo plano: abre offline y se actualiza solo en la siguiente apertura.
-const V = 'inv-v5';
+const V = 'inv-v6';
 const ASSETS = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest',
   'icons/192.png', 'icons/512.png', 'icons/apple-touch-180.png'];
 

@@ -97,11 +97,13 @@ const SEED = [
   ['Empaques', 'paq', ['Palillos', 'Servilletas', 'Porta hamburguesa', 'Porta perro', 'Caja de icopor C1', 'Caja de icopor C2', 'Caja de icopor C3']],
 ];
 
-const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0, contarDespues: false });
+const EMPTY = () => ({ productos: [], movs: [], emp: [], caja: [], draft: {}, pin: null, fails: 0, lockUntil: 0, since: 0, lastBackup: 0, contarDespues: false, pedido: {} });
 let S, view = 'inv', q = '', cat = '', counting = false, periodo = '', hoyVisto = '', locked = true, pinBuf = '', pinStep = 'new', tmp = '', hiddenAt = 0;
 
 const low = p => p.min > 0 && p.stock <= p.min;
 const sug = p => Math.max(0, r3(p.min * 2 - p.stock));
+// Cantidad a pedir: la que se escribió a mano en Pedido o, si no hay, la sugerida.
+const cant = p => { const v = S.pedido[p.id] === undefined ? NaN : num(S.pedido[p.id]); return v >= 0 ? v : sug(p); };
 const st = p => !p.min ? 'g' : p.stock <= p.min ? 'r' : p.stock < p.min * 1.25 ? 'a' : 'v';
 const stTxt = { g: 'Sin mínimo', r: 'Por pedir', a: 'Casi al mínimo', v: 'Bien' };
 const copiaVencida = () => (S.productos.length || S.emp.length || S.caja.length) && Date.now() - (S.lastBackup || S.since) > SEMANA;
@@ -215,13 +217,14 @@ function setDraft(id, v) {
 // ---------- pedido, caja, equipo, ajustes ----------
 function pedView() {
   const L = S.productos.filter(low);
+  for (const id of Object.keys(S.pedido)) if (!L.some(p => p.id === id)) delete S.pedido[id]; // ya no hace falta pedirlo
   if (!L.length) return '<div class="empty">✅ Nada por pedir<br><small>Aquí aparece lo que llegue a su mínimo.</small></div>';
   const g = {}; L.forEach(p => (g[p.cat] ??= []).push(p));
-  const total = suma(L, p => sug(p) * p.costo);
   return Object.keys(g).sort().map(c => `<h3>${esc(c)}</h3>${g[c].map(p =>
-    `<div class="li"><span>${esc(p.nombre)}</span><b>${qty(sug(p))} ${esc(p.unidad)}</b></div>`).join('')}`).join('')
-    + `<p class="meta">Costo estimado: ${cop(total)}</p><button class="pri wide" data-act="share">Compartir lista</button>`;
+    `<label class="li"><span>${esc(p.nombre)}</span><span class="qin"><input data-ped="${p.id}" inputmode="decimal" placeholder="${txt(sug(p))}" autocomplete="off" value="${esc(S.pedido[p.id] ?? txt(sug(p)))}" aria-label="Cantidad a pedir de ${esc(p.nombre)}"><small>${esc(p.unidad)}</small></span></label>`).join('')}`).join('')
+    + `<p class="meta">Costo estimado: <span id="pcost">${cop(costoPedido())}</span></p><button class="pri wide" data-act="share">Compartir lista</button>`;
 }
+const costoPedido = () => suma(S.productos.filter(low), p => cant(p) * p.costo);
 
 // Si cambió el día (la app quedó abierta), la fecha que se estaba mirando ya no vale: se vuelve a hoy.
 function alDia() {
@@ -633,7 +636,7 @@ const ACT = {
   },
   share() {
     const t = 'Pedido ' + new Date().toLocaleDateString('es-CO') + '\n'
-      + S.productos.filter(low).map(p => `• ${p.nombre}: ${qty(sug(p))} ${p.unidad}`).join('\n');
+      + S.productos.filter(p => low(p) && cant(p) > 0).map(p => `• ${p.nombre}: ${qty(cant(p))} ${p.unidad}`).join('\n');
     navigator.share ? navigator.share({ text: t }).catch(() => {}) : window.open('https://wa.me/?text=' + encodeURIComponent(t));
   },
   charts() { chartSheet(view === 'caja' ? 'meses' : 'valor'); },
@@ -809,6 +812,11 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => {
   if (e.target.id === 'q') { q = e.target.value; $('#list').innerHTML = counting ? countList() : listHTML(); }
   else if (e.target.dataset.cnt) setDraft(e.target.dataset.cnt, e.target.value);
+  else if (e.target.dataset.ped) {
+    const { ped } = e.target.dataset, v = e.target.value.trim();
+    if (v === '') delete S.pedido[ped]; else S.pedido[ped] = v;
+    $('#pcost').textContent = cop(costoPedido()); persist();
+  }
 });
 document.addEventListener('change', async e => {
   if (e.target.name === 'cat') $('#catn').hidden = e.target.value !== '+';
