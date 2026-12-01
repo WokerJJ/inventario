@@ -120,6 +120,11 @@ def body(page, ctx, url):
     tab(page, 'aj')
     page.set_input_files('#imp', files=[{'name': 'x.json', 'mimeType': 'application/json', 'buffer': b'{"productos":1}'}])
     page.wait_for_selector('#toast:has-text("inválido")')
+    # BUG-009: arreglos con registros dañados tampoco reemplazan los datos
+    for malo in (b'{"productos":[null],"movs":[],"emp":[]}', b'{"productos":[{"id":"a","nombre":"X","stock":"x"}],"movs":[],"emp":[]}'):
+        page.evaluate('hideToast()')
+        page.set_input_files('#imp', files=[{'name': 'x.json', 'mimeType': 'application/json', 'buffer': malo}])
+        page.wait_for_selector('#toast:has-text("inválido")')
     page.evaluate('S.productos = []; persist()')
     page.once('dialog', lambda dlg: dlg.accept())
     tab(page, 'aj')
