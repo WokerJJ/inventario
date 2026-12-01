@@ -818,6 +818,19 @@ document.addEventListener('input', e => {
     $('#pcost').textContent = cop(costoPedido()); persist();
   }
 });
+// Una copia dañada o a mano no debe reemplazar los datos: cada registro tiene que traer lo mínimo que la app usa.
+function copiaValida(d) {
+  const obj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+  const ok = (L, f) => Array.isArray(L) && L.every(x => obj(x) && f(x));
+  const str = x => typeof x === 'string' && x !== '';
+  const nums = (x, ...ks) => ks.every(k => x[k] === undefined || Number.isFinite(x[k]));
+  return obj(d)
+    && ok(d.productos, p => str(p.id) && str(p.nombre) && nums(p, 'stock', 'min', 'costo'))
+    && ok(d.movs, m => str(m.pid) && Number.isFinite(m.c) && nums(m, 'costo', 'ts'))
+    && ok(d.emp, e => str(e.id) && str(e.nombre) && nums(e, 'saldo'))
+    && ok(d.caja ?? [], c => str(c.id) && nums(c, 'monto', 'ts'))
+    && [d.draft, d.pedido].every(x => x === undefined || obj(x));
+}
 document.addEventListener('change', async e => {
   if (e.target.name === 'cat') $('#catn').hidden = e.target.value !== '+';
   if (e.target.name === 'fecha' && e.target.form.dataset.form === 'cierre') {
@@ -832,7 +845,7 @@ document.addEventListener('change', async e => {
   if (e.target.id !== 'imp') return;
   try {
     const d = JSON.parse(await e.target.files[0].text());
-    if (![d.productos, d.movs, d.emp, d.caja ?? []].every(Array.isArray)) throw 0;
+    if (!copiaValida(d)) throw 0;
     if (!confirm('¿Reemplazar todos los datos actuales con esta copia?')) return;
     const { pin, fails, lockUntil } = S; // el PIN y sus bloqueos son de este teléfono, no de la copia
     S = { ...EMPTY(), ...d, pin, fails, lockUntil }; S.since ||= Date.now(); lock(); await persist();
